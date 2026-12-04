@@ -40,3 +40,6 @@ yarn-error.*
 /ios
 /android
 .expo-dev.log
+
+# pdf.js engine, copied from node_modules by scripts/copy-pdfjs.mjs
+public/pdfjs/pdf*.mjs

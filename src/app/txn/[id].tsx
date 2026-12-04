@@ -8,7 +8,7 @@ import { ListCard } from '../../ui/rows';
 import { useData } from '../../state/useData';
 import * as R from '../../db/repo';
 import { formatMoney } from '../../core/money';
-import { fmtDate } from '../../state/settings';
+import { fmtDate, fmtDateTime } from '../../state/settings';
 import { pickImage } from '../../services/files';
 
 const KIND: Record<string, string> = { expense: 'Expense', settlement: 'Settlement', refund: 'Refund', adjustment: 'Adjustment' };
@@ -91,8 +91,8 @@ export default function TxnDetail() {
 
       <Card>
         <Row><T v="caption" color={c.sub} style={{ flex: 1 }}>Split method</T><T v="caption">{t.split_mode}</T></Row>
-        <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>Created</T><T v="caption">{new Date(t.created_at).toLocaleString()}</T></Row>
-        <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>Last modified</T><T v="caption">{new Date(t.updated_at).toLocaleString()}</T></Row>
+        <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>Created</T><T v="caption">{fmtDateTime(t.created_at)}</T></Row>
+        <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>Last modified</T><T v="caption">{fmtDateTime(t.updated_at)}</T></Row>
         {t.source_id && <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>Imported reference</T><T v="caption" lines={1}>{t.source_id.slice(0, 8)}</T></Row>}
       </Card>
 

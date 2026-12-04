@@ -65,3 +65,5 @@ export { default as Utensils } from 'lucide-react-native/dist/esm/icons/utensils
 export { default as Wallet } from 'lucide-react-native/dist/esm/icons/wallet.mjs';
 export { default as WifiOff } from 'lucide-react-native/dist/esm/icons/wifi-off.mjs';
 export { default as X } from 'lucide-react-native/dist/esm/icons/x.mjs';
+export { default as ZoomIn } from 'lucide-react-native/dist/esm/icons/zoom-in.mjs';
+export { default as ZoomOut } from 'lucide-react-native/dist/esm/icons/zoom-out.mjs';

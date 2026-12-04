@@ -14,6 +14,7 @@
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
     "lucide-react-native": "^1.86.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.1",
@@ -37,6 +38,7 @@
     "typescript": "~6.0.3"
   },
   "scripts": {
+    "prestart": "node scripts/copy-pdfjs.mjs",
     "start": "expo start --web",
     "build": "node scripts/build.mjs",
     "serve": "npx serve dist -s -l 8080",

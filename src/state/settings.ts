@@ -40,3 +40,16 @@ export function fmtDate(ymd: string, f: DateFmt = useSettings.getState().dateFor
   }
 }
 export const monthLabel = (ym: string) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
+
+/** Local time, always 12-hour with AM/PM (e.g. 9:47 AM), whatever the device's 24-hour setting. */
+export function fmtTime(d: Date): string {
+  const h = d.getHours(), m = String(d.getMinutes()).padStart(2, '0');
+  return `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}`;
+}
+/** ISO timestamp → "4 Dec 2026, 9:47 AM" in the user's date format, local time. */
+export function fmtDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `${fmtDate(ymd)}, ${fmtTime(d)}`;
+}

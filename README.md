@@ -11,7 +11,8 @@ Offline expense splitting, multiple groups and a personal lending/borrowing ledg
 - Split equally, by exact amounts, percentages or shares; selected participants only; multiple payers; refunds; partial/full settlements; cancel/restore; audit log; receipt photos.
 - Bills shared with people outside the group: enter the whole bill and how many people shared it; only the group's part is recorded (e.g. ₹900 for 3, two of you in the group → ₹600), then settle inside the group as usual.
 - Personal ledger: lend, borrow, credit, debit, advance, custom; partial repayments; overdue tracking.
-- Dashboard, filterable paged history, PDF reports: instant preview, a real A4 PDF created on the device (jsPDF, Noto Sans subset with ₹), then Share or Download.
+- Dashboard, filterable paged history, PDF reports: a real A4 PDF created on the device (jsPDF, Noto Sans subset with ₹), previewed as its actual A4 pages (pdf.js, loaded on first use and kept offline), then Share or Download.
+- Times always show in 12-hour AM/PM.
 - Group-only or full backups as validated, checksummed, optionally AES-256 encrypted files; import with preview, merge / copy / skip, atomic rollback.
 - Share sheet on phones (Bluetooth, Quick Share, AirDrop, any app); download on desktop.
 - Light/dark/system theme, currency & date format, app lock (Face ID / fingerprint / device PIN via WebAuthn), storage view.
