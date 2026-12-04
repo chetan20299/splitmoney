@@ -1,0 +1,541 @@
+import React, { ReactNode, useEffect, useState } from 'react';
+import {
+  View, Text, Pressable, TextInput, ScrollView, Modal, ActivityIndicator, StyleSheet,
+  TextInputProps, ViewStyle, Image,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, { FadeIn, FadeInDown, useSharedValue, useAnimatedStyle, withRepeat, withTiming, withSpring, withSequence, ZoomIn, FadeOut, SlideInDown } from 'react-native-reanimated';
+import { router } from 'expo-router';
+import Svg, { Circle, Rect } from 'react-native-svg';
+import { Logo } from './logo';
+import {
+  ChevronLeft, Check, Users, Plane, Home, Briefcase, Building2, ShoppingBag, User, Sparkles, Utensils, Car, Heart, PartyPopper, GraduationCap, Calendar,
+  ArrowDownLeft, ArrowUpRight, Handshake, RotateCcw, SlidersHorizontal, Receipt, Ban, ChevronRight,
+} from './icons';
+import { useTheme, type, space, radius, shadow } from './theme';
+import { formatMoney, parseAmount, toInput, CURRENCIES } from '../core/money';
+import { fmtDate, useSettings } from '../state/settings';
+import { create } from 'zustand';
+import { toYmd } from '../core/id';
+import { UserError } from '../db/repo';
+import { ImportError } from '../core/exchange';
+
+/* ---------------- icons ---------------- */
+export const GROUP_ICONS: Record<string, any> = {
+  users: Users, plane: Plane, home: Home, briefcase: Briefcase, office: Building2, shopping: ShoppingBag, user: User,
+  sparkles: Sparkles, food: Utensils, car: Car, heart: Heart, party: PartyPopper, study: GraduationCap,
+};
+export const GroupIcon = ({ name, color, size = 22 }: { name: string; color: string; size?: number }) => {
+  const I = GROUP_ICONS[name] ?? Users;
+  return <I size={size} color={color} strokeWidth={2.2} />;
+};
+
+export { Logo };
+
+/* ---------------- toast / feedback ---------------- */
+type ToastS = { msg: string | null; kind: 'success' | 'error'; n: number; show: (m: string, k?: 'success' | 'error') => void; hide: () => void };
+export const useToast = create<ToastS>((set) => ({
+  msg: null, kind: 'success', n: 0,
+  show: (msg, kind = 'success') => set((s) => ({ msg, kind, n: s.n + 1 })),
+  hide: () => set({ msg: null }),
+}));
+
+export function ToastHost() {
+  const { msg, kind, n, hide } = useToast();
+  const c = useTheme();
+  const insets = useSafeAreaInsets();
+  useEffect(() => {
+    if (!msg) return;
+    const t = setTimeout(hide, 2200);
+    return () => clearTimeout(t);
+  }, [n]);
+  if (!msg) return null;
+  return (
+    <Animated.View key={n} entering={SlideInDown.springify().damping(18)} exiting={FadeOut} pointerEvents="none"
+      style={[st.toast, { bottom: insets.bottom + 90, backgroundColor: c.dark ? '#1B2A47' : '#0F172A' }]}>
+      <Animated.View entering={ZoomIn.delay(120)} style={[st.toastIcon, { backgroundColor: kind === 'success' ? '#10B981' : '#EF4444' }]}>
+        {kind === 'success' ? <Check size={16} color="#fff" strokeWidth={3} /> : <Text style={{ color: '#fff', fontWeight: '800' }}>!</Text>}
+      </Animated.View>
+      <Text style={[type.bodyStrong, { color: '#fff', flex: 1 }]} numberOfLines={2}>{msg}</Text>
+    </Animated.View>
+  );
+}
+
+/** Run a data mutation: refresh screens, haptic + toast on success, friendly alert on failure. */
+export function act<T>(fn: () => T, success?: string): T | undefined {
+  try {
+    const r = fn();
+    useSettings.getState().bump();
+    if (success) {
+      buzz(12);
+      useToast.getState().show(success);
+    }
+    return r;
+  } catch (e) {
+    showError(e);
+    return undefined;
+  }
+}
+export function showError(e: unknown) {
+  buzz([30, 40, 30]);
+  const known = e instanceof UserError || e instanceof ImportError;
+  if (!known) console.warn(e);
+  useDialog.getState().open({
+    title: known ? 'Please check' : 'Something went wrong',
+    message: known ? (e as Error).message : 'The action could not be completed. Your existing data is safe. Please try again.',
+    buttons: [{ text: 'OK' }],
+  });
+}
+export const confirm = (title: string, message: string, cta: string, onOk: () => void, destructive = true) =>
+  useDialog.getState().open({ title, message, buttons: [{ text: 'Cancel', style: 'cancel' }, { text: cta, style: destructive ? 'destructive' : 'default', onPress: onOk }] });
+
+/** Haptic feedback where the browser supports it (Android); silently nothing elsewhere. */
+const buzz = (p: number | number[]) => { try { (globalThis as any).navigator?.vibrate?.(p); } catch {} };
+export const tap = () => buzz(8);
+/** Back if there is history (normal in-app flow), else Home (opened from a link, shortcut or fresh tab). */
+export const goBack = () => (router.canGoBack() ? router.back() : router.replace('/'));
+
+/* ---------------- dialog (replaces native alerts) ---------------- */
+type DialogButton = { text: string; style?: 'cancel' | 'destructive' | 'default'; onPress?: () => void };
+type Dialog = { title: string; message: string; buttons: DialogButton[] };
+export const useDialog = create<{ d: Dialog | null; open: (d: Dialog) => void; close: () => void }>((set) => ({
+  d: null, open: (d) => set({ d }), close: () => set({ d: null }),
+}));
+
+export function DialogHost() {
+  const { d, close } = useDialog();
+  const c = useTheme();
+  if (!d) return null;
+  const cancel = d.buttons.find((b) => b.style === 'cancel');
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={() => { close(); cancel?.onPress?.(); }}>
+      <View style={{ flex: 1, backgroundColor: 'rgba(2,6,23,0.5)', alignItems: 'center', justifyContent: 'center', padding: space.xl }}>
+        <Animated.View entering={ZoomIn.duration(180)} accessibilityRole="alert" accessibilityLabel={d.title}
+          style={{ width: '100%', maxWidth: 400, backgroundColor: c.card, borderRadius: radius.xl, padding: space.xl, gap: space.md, borderWidth: c.dark ? 1 : 0, borderColor: c.border }}>
+          <Text style={[type.heading, { color: c.text }]}>{d.title}</Text>
+          <Text style={[type.body, { color: c.sub }]}>{d.message}</Text>
+          <View style={[st.row, { gap: space.sm, marginTop: space.sm }]}>
+            {d.buttons.map((b) => (
+              <Button key={b.text} title={b.text} style={{ flex: 1 }}
+                variant={b.style === 'cancel' ? 'secondary' : b.style === 'destructive' ? 'danger' : 'primary'}
+                onPress={() => { close(); b.onPress?.(); }} />
+            ))}
+          </View>
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+}
+
+/* ---------------- layout ---------------- */
+export function Screen({ title, subtitle, back = true, right, children, footer, scroll = true, large = false, pad = true }: {
+  title?: string; subtitle?: string; back?: boolean; right?: ReactNode; children: ReactNode; footer?: ReactNode; scroll?: boolean; large?: boolean; pad?: boolean;
+}) {
+  const c = useTheme();
+  const body = scroll ? (
+    <ScrollView contentContainerStyle={{ padding: pad ? space.lg : 0, paddingBottom: footer ? 24 : 110, gap: space.lg }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+      {children}
+    </ScrollView>
+  ) : <View style={{ flex: 1 }}>{children}</View>;
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }} edges={['top', 'left', 'right']}>
+      {(title || back) && (
+        <View style={[st.header, large && { paddingTop: space.sm }]}>
+          {back && (
+            <Pressable onPress={goBack} hitSlop={12} accessibilityRole="button" accessibilityLabel="Go back"
+              style={[st.iconBtn, { backgroundColor: c.card, borderColor: c.border }]}>
+              <ChevronLeft size={22} color={c.text} />
+            </Pressable>
+          )}
+          <View style={{ flex: 1, marginLeft: back ? space.md : 0 }}>
+            {!!title && <Text style={[large ? type.title : type.heading, { color: c.text }]} numberOfLines={1} accessibilityRole="header">{title}</Text>}
+            {!!subtitle && <Text style={[type.caption, { color: c.sub }]} numberOfLines={1}>{subtitle}</Text>}
+          </View>
+          {right}
+        </View>
+      )}
+      <View style={{ flex: 1 }}>
+        {body}
+        {footer && <SafeAreaView edges={['bottom']} style={{ paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.sm, backgroundColor: c.bg, borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border }}>{footer}</SafeAreaView>}
+      </View>
+    </SafeAreaView>
+  );
+}
+
+export function Card({ children, style, onPress, padded = true, delay = 0 }: { children: ReactNode; style?: ViewStyle | ViewStyle[]; onPress?: () => void; padded?: boolean; delay?: number }) {
+  const c = useTheme();
+  const scale = useSharedValue(1);
+  const a = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+  const base = [{ backgroundColor: c.card, borderRadius: radius.lg, padding: padded ? space.lg : 0, borderWidth: c.dark ? 1 : 0, borderColor: c.border }, shadow(c), style];
+  if (!onPress) return <Animated.View entering={FadeInDown.delay(delay).duration(350)} style={base as any}>{children}</Animated.View>;
+  return (
+    <Animated.View entering={FadeInDown.delay(delay).duration(350)} style={a}>
+      <Pressable onPress={onPress} onPressIn={() => scale.set(withSpring(0.98))} onPressOut={() => scale.set(withSpring(1))} style={base as any} accessibilityRole="button">
+        {children}
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+export function Section({ title, action, onAction, children }: { title: string; action?: string; onAction?: () => void; children: ReactNode }) {
+  const c = useTheme();
+  return (
+    <View style={{ gap: space.sm }}>
+      <View style={st.row}>
+        <Text style={[type.micro, { color: c.sub, flex: 1 }]} accessibilityRole="header">{title}</Text>
+        {action && <Pressable onPress={onAction} hitSlop={10}><Text style={[type.caption, { color: c.primary, fontWeight: '700' }]}>{action}</Text></Pressable>}
+      </View>
+      {children}
+    </View>
+  );
+}
+
+export const Row = ({ children, gap = space.sm, style }: { children: ReactNode; gap?: number; style?: ViewStyle }) => <View style={[st.row, { gap }, style]}>{children}</View>;
+export const T = ({ children, v = 'body', color, style, lines, center }: { children: ReactNode; v?: keyof typeof type; color?: string; style?: any; lines?: number; center?: boolean }) => {
+  const c = useTheme();
+  return <Text style={[type[v], { color: color ?? c.text }, center && { textAlign: 'center' }, style]} numberOfLines={lines}>{children}</Text>;
+};
+
+/* ---------------- buttons ---------------- */
+export function Button({ title, onPress, variant = 'primary', icon, loading, disabled, small, style }: {
+  title: string; onPress: () => void; variant?: 'primary' | 'secondary' | 'ghost' | 'danger'; icon?: ReactNode; loading?: boolean; disabled?: boolean; small?: boolean; style?: ViewStyle;
+}) {
+  const c = useTheme();
+  const bg = { primary: c.primary, secondary: c.primarySoft, ghost: 'transparent', danger: c.redSoft }[variant];
+  const fg = { primary: c.onPrimary, secondary: c.dark ? '#BFDBFE' : c.primary, ghost: c.primary, danger: c.red }[variant];
+  const off = disabled || loading;
+  return (
+    <Pressable onPress={() => { if (!off) { tap(); onPress(); } }} disabled={off} accessibilityRole="button" accessibilityState={{ disabled: !!off }}
+      style={({ pressed }) => [st.btn, { backgroundColor: bg, opacity: off ? 0.5 : pressed ? 0.85 : 1, minHeight: small ? 40 : 52, paddingHorizontal: small ? 14 : 20 }, style]}>
+      {loading ? <ActivityIndicator color={fg} /> : (
+        <>
+          {icon}
+          <Text style={[small ? type.caption : type.bodyStrong, { color: fg, fontWeight: '700' }]} numberOfLines={1}>{title}</Text>
+        </>
+      )}
+    </Pressable>
+  );
+}
+
+export function IconButton({ icon, onPress, label, tint }: { icon: ReactNode; onPress: () => void; label: string; tint?: string }) {
+  const c = useTheme();
+  return (
+    <Pressable onPress={() => { tap(); onPress(); }} hitSlop={8} accessibilityRole="button" accessibilityLabel={label}
+      style={({ pressed }) => [st.iconBtn, { backgroundColor: tint ?? c.card, borderColor: c.border, opacity: pressed ? 0.7 : 1 }]}>
+      {icon}
+    </Pressable>
+  );
+}
+
+export function QuickAction({ icon, label, onPress, color }: { icon: ReactNode; label: string; onPress: () => void; color: string }) {
+  const c = useTheme();
+  return (
+    <Pressable onPress={() => { tap(); onPress(); }} style={({ pressed }) => [{ alignItems: 'center', gap: 6, flex: 1, minWidth: 0, maxWidth: 80, opacity: pressed ? 0.7 : 1 }]} accessibilityRole="button" accessibilityLabel={label}>
+      <View style={[{ width: 54, height: 54, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: color + (c.dark ? '33' : '1A') }]}>{icon}</View>
+      <Text style={[type.caption, { color: c.text, textAlign: 'center', fontSize: 12 }]} numberOfLines={2}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/* ---------------- inputs ---------------- */
+export function Field({ label, error, hint, ...p }: TextInputProps & { label: string; error?: string | null; hint?: string }) {
+  const c = useTheme();
+  const [focus, setFocus] = useState(false);
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={[type.caption, { color: c.sub, fontWeight: '600' }]}>{label}</Text>
+      <TextInput placeholderTextColor={c.faint} {...p} accessibilityLabel={label}
+        onFocus={(e) => { setFocus(true); p.onFocus?.(e); }} onBlur={(e) => { setFocus(false); p.onBlur?.(e); }}
+        style={[st.input, type.body, { color: c.text, backgroundColor: c.card, borderColor: error ? c.red : focus ? c.primary : c.border }, p.multiline && { minHeight: 84, textAlignVertical: 'top', paddingTop: 12 }, p.style]} />
+      {!!error && <Text style={[type.caption, { color: c.red }]}>{error}</Text>}
+      {!error && !!hint && <Text style={[type.caption, { color: c.faint }]}>{hint}</Text>}
+    </View>
+  );
+}
+
+/** Big centered amount entry. value/onChange in paise (null = empty/invalid). */
+export function AmountInput({ value, onChange, currency, autoFocus, label = 'Amount' }: { value: number | null; onChange: (v: number | null) => void; currency: string; autoFocus?: boolean; label?: string }) {
+  const c = useTheme();
+  const [text, setText] = useState(value ? toInput(value) : '');
+  const [prev, setPrev] = useState(value);
+  if (value !== prev) { // external change (e.g. 'Full amount' chip): sync the text
+    setPrev(value);
+    if (value != null && parseAmount(text) !== value) setText(toInput(value));
+  }
+  const bad = text.length > 0 && parseAmount(text) == null;
+  return (
+    <View style={{ alignItems: 'center', paddingVertical: space.sm }}>
+      <Text style={[type.micro, { color: c.sub }]}>{label}</Text>
+      <View style={[st.row, { gap: 4, marginTop: 4 }]}>
+        <Text style={[type.display, { color: c.sub, fontSize: 30 }]}>{CURRENCIES[currency]?.symbol.trim() ?? currency}</Text>
+        <TextInput value={text} autoFocus={autoFocus} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={c.faint} accessibilityLabel={label}
+          onChangeText={(t) => { const clean = t.replace(/[^0-9.]/g, ''); setText(clean); onChange(parseAmount(clean)); }}
+          style={[type.display, { color: bad ? c.red : c.text, minWidth: 60, paddingVertical: 4, textAlign: 'center' }]} maxLength={14} />
+      </View>
+      {bad && <Text style={[type.caption, { color: c.red }]}>Enter a valid amount (max 2 decimals)</Text>}
+    </View>
+  );
+}
+
+export function DateField({ label, value, onChange, optional }: { label: string; value: string | null; onChange: (v: string | null) => void; optional?: boolean }) {
+  const c = useTheme();
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={[type.caption, { color: c.sub, fontWeight: '600' }]}>{label}</Text>
+      <Row>
+        <View style={[st.input, st.row, { flex: 1, gap: 10, backgroundColor: c.card, borderColor: c.border }]}>
+          <Calendar size={18} color={c.sub} />
+          <Text style={[type.body, { color: value ? c.text : c.faint }]}>{value ? fmtDate(value) : 'Not set'}</Text>
+          {/* Invisible native picker on top: the browser's own date UI (wheel on iOS, calendar on Android/desktop). */}
+          <input type="date" aria-label={`${label}: ${value ? fmtDate(value) : 'not set'}`} value={value ?? ''}
+            onClick={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch {} }}
+            onChange={(e) => { const v = e.currentTarget.value; if (v) onChange(v); else if (optional) onChange(null); }}
+            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer', border: 0, padding: 0, margin: 0, fontSize: 16 }} />
+        </View>
+        {optional && value && <Button small variant="ghost" title="Clear" onPress={() => onChange(null)} />}
+      </Row>
+    </View>
+  );
+}
+
+export function Segmented<V extends string>({ options, value, onChange }: { options: { value: V; label: string }[]; value: V; onChange: (v: V) => void }) {
+  const c = useTheme();
+  return (
+    <View style={[st.row, { backgroundColor: c.cardAlt, borderRadius: radius.md, padding: 4, gap: 4 }]} accessibilityRole="tablist">
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <Pressable key={o.value} onPress={() => { tap(); onChange(o.value); }} accessibilityRole="tab" accessibilityState={{ selected: on }}
+            style={[{ flex: 1, paddingVertical: 9, borderRadius: radius.sm, alignItems: 'center' }, on && { backgroundColor: c.card, ...shadow(c) }]}>
+            <Text style={[type.caption, { color: on ? c.text : c.sub, fontWeight: on ? '700' : '500' }]} numberOfLines={1}>{o.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export function Chip({ label, selected, onPress, icon, color }: { label: string; selected?: boolean; onPress?: () => void; icon?: ReactNode; color?: string }) {
+  const c = useTheme();
+  const tint = color ?? c.primary;
+  return (
+    <Pressable onPress={() => { tap(); onPress?.(); }} accessibilityRole="button" accessibilityState={{ selected: !!selected }}
+      style={[st.chip, { backgroundColor: selected ? tint : c.card, borderColor: selected ? tint : c.border }]}>
+      {icon}
+      <Text style={[type.caption, { color: selected ? '#fff' : c.text, fontWeight: '600' }]} numberOfLines={1}>{label}</Text>
+    </Pressable>
+  );
+}
+
+export function Toggle({ label, value, onChange, sub }: { label: string; value: boolean; onChange: (v: boolean) => void; sub?: string }) {
+  const c = useTheme();
+  const x = useSharedValue(value ? 1 : 0);
+  useEffect(() => { x.value = withTiming(value ? 1 : 0, { duration: 160 }); }, [value]);
+  const knob = useAnimatedStyle(() => ({ transform: [{ translateX: x.value * 20 }] }));
+  return (
+    <Pressable onPress={() => { tap(); onChange(!value); }} style={[st.row, { gap: space.md, paddingVertical: 6 }]} accessibilityRole="switch" accessibilityState={{ checked: value }} accessibilityLabel={label}>
+      <View style={{ flex: 1 }}>
+        <Text style={[type.bodyStrong, { color: c.text }]}>{label}</Text>
+        {sub && <Text style={[type.caption, { color: c.sub }]}>{sub}</Text>}
+      </View>
+      <View style={{ width: 48, height: 28, borderRadius: 14, padding: 3, backgroundColor: value ? c.primary : c.border }}>
+        <Animated.View style={[{ width: 22, height: 22, borderRadius: 11, backgroundColor: '#fff' }, knob]} />
+      </View>
+    </Pressable>
+  );
+}
+
+/* ---------------- avatars / money / badges ---------------- */
+const AV = ['#2563EB', '#059669', '#D97706', '#7C3AED', '#DB2777', '#0891B2', '#DC2626', '#4F46E5'];
+export const initials = (n: string) => n.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') || '?';
+const hue = (s: string) => AV[[...s].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7) % AV.length];
+
+export function Avatar({ name, uri, size = 40, ring }: { name: string; uri?: string | null; size?: number; ring?: string }) {
+  const bg = hue(name);
+  const border = ring ? { borderWidth: 2, borderColor: ring } : null;
+  if (uri) return <Image source={{ uri }} style={[{ width: size, height: size, borderRadius: size / 2 }, border]} accessibilityIgnoresInvertColors />;
+  return (
+    <View style={[{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg + '22', alignItems: 'center', justifyContent: 'center' }, border]}>
+      <Text style={{ color: bg, fontWeight: '800', fontSize: size * 0.38 }} allowFontScaling={false}>{initials(name)}</Text>
+    </View>
+  );
+}
+export function AvatarStack({ names, max = 4, size = 28 }: { names: string[]; max?: number; size?: number }) {
+  const c = useTheme();
+  return (
+    <View style={st.row}>
+      {names.slice(0, max).map((n, i) => <View key={i} style={{ marginLeft: i ? -8 : 0, borderRadius: size / 2, backgroundColor: c.card }}><Avatar name={n} size={size} ring={c.card} /></View>)}
+      {names.length > max && <Text style={[type.caption, { color: c.sub, marginLeft: 6 }]}>+{names.length - max}</Text>}
+    </View>
+  );
+}
+
+/** Amount text. Directional amounts (not neutral) are signed and bold: +green = coming to you, −red = you owe. */
+export function Money({ v, currency, signed, size = 'amount', color, neutral }: { v: number; currency?: string; signed?: boolean; size?: keyof typeof type; color?: string; neutral?: boolean }) {
+  const c = useTheme();
+  const cur = currency ?? useSettings.getState().currency;
+  const col = color ?? (neutral || v === 0 ? c.text : v > 0 ? c.green : c.red);
+  return <Text style={[type[size], { color: col, fontVariant: ['tabular-nums'], fontWeight: '800' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{formatMoney(v, cur, { sign: signed ?? !neutral })}</Text>;
+}
+
+/** Signed balance: +green / −red, bold; zero shows a blue "Settled". */
+export function Signed({ v, currency, size = 'amount', zero = 'Settled' }: { v: number; currency?: string; size?: keyof typeof type; zero?: string }) {
+  const c = useTheme();
+  if (v === 0) return <Text style={[type[size], { color: c.blue }]}>{zero}</Text>;
+  return <Money v={v} currency={currency} size={size} />;
+}
+
+export type Status = 'settled' | 'pending' | 'overdue' | 'cancelled' | 'received' | 'owed';
+export function Badge({ status, label }: { status: Status; label?: string }) {
+  const c = useTheme();
+  const m: Record<Status, [string, string, string]> = {
+    settled: [c.blueSoft, c.blue, 'Settled'], pending: [c.orangeSoft, c.orange, 'Pending'], overdue: [c.redSoft, c.red, 'Overdue'],
+    cancelled: [c.cardAlt, c.sub, 'Cancelled'], received: [c.greenSoft, c.green, 'You get'], owed: [c.redSoft, c.red, 'You owe'],
+  };
+  const [bg, fg, txt] = m[status];
+  return <View style={{ backgroundColor: bg, paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.pill, alignSelf: 'flex-start' }}><Text style={[type.micro, { color: fg, fontSize: 10 }]}>{label ?? txt}</Text></View>;
+}
+
+export function Progress({ value, color }: { value: number; color?: string }) {
+  const c = useTheme();
+  const w = useSharedValue(0);
+  useEffect(() => { w.value = withTiming(Math.max(0, Math.min(1, value)), { duration: 600 }); }, [value]);
+  const a = useAnimatedStyle(() => ({ width: `${w.value * 100}%` }));
+  return <View style={{ height: 8, borderRadius: 4, backgroundColor: c.cardAlt, overflow: 'hidden' }} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(value * 100) }}><Animated.View style={[{ height: 8, borderRadius: 4, backgroundColor: color ?? c.green }, a]} /></View>;
+}
+
+/* ---------------- hero / summary ---------------- */
+export function Hero({ children, from, to }: { children: ReactNode; from?: string; to?: string }) {
+  const c = useTheme();
+  return (
+    <Animated.View entering={FadeInDown.duration(400)} style={{ borderRadius: radius.xl, overflow: 'hidden' }}>
+      <div style={{ position: 'absolute', inset: 0, backgroundImage: `linear-gradient(135deg, ${from ?? c.heroFrom}, ${to ?? c.heroTo})` }} />
+      <Svg style={StyleSheet.absoluteFill} viewBox="0 0 300 160" preserveAspectRatio="xMaxYMin slice">
+        <Circle cx="280" cy="0" r="90" fill="#FFFFFF" opacity={0.06} />
+        <Circle cx="300" cy="140" r="60" fill="#FFFFFF" opacity={0.05} />
+      </Svg>
+      <View style={{ padding: space.xl, gap: space.md }}>{children}</View>
+    </Animated.View>
+  );
+}
+export function Stat({ label, v, currency, color, onDark, signed }: { label: string; v: number; currency?: string; color?: string; onDark?: boolean; signed?: boolean }) {
+  const c = useTheme();
+  return (
+    <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
+      <Text style={[type.caption, { color: onDark ? 'rgba(255,255,255,0.75)' : c.sub }]} numberOfLines={1}>{label}</Text>
+      <Money v={v} currency={currency} size="heading" color={color ?? (onDark ? '#fff' : undefined)} neutral={!signed} signed={signed && v !== 0} />
+    </View>
+  );
+}
+
+/* ---------------- list rows ---------------- */
+export function ListRow({ icon, title, sub, right, onPress, danger, chevron = true }: { icon?: ReactNode; title: string; sub?: string; right?: ReactNode; onPress?: () => void; danger?: boolean; chevron?: boolean }) {
+  const c = useTheme();
+  return (
+    <Pressable onPress={onPress ? () => { tap(); onPress(); } : undefined} disabled={!onPress} accessibilityRole={onPress ? 'button' : undefined}
+      style={({ pressed }) => [st.row, { gap: space.md, paddingVertical: 12, opacity: pressed ? 0.6 : 1, minHeight: 52 }]}>
+      {icon && <View style={[st.rowIcon, { backgroundColor: danger ? c.redSoft : c.cardAlt }]}>{icon}</View>}
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={[type.bodyStrong, { color: danger ? c.red : c.text }]} numberOfLines={1}>{title}</Text>
+        {!!sub && <Text style={[type.caption, { color: c.sub }]} numberOfLines={2}>{sub}</Text>}
+      </View>
+      {right}
+      {onPress && chevron && !right && <ChevronRight size={18} color={c.faint} />}
+    </Pressable>
+  );
+}
+export const Divider = () => { const c = useTheme(); return <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: c.border }} />; };
+
+export function TxnIcon({ type: t, status, myNet, color }: { type: string; status: string; myNet: number; color?: string | null }) {
+  const c = useTheme();
+  let Ico: any = Receipt, fg = color ?? c.primary;
+  if (status === 'cancelled') (Ico = Ban), (fg = c.sub);
+  else if (t === 'settlement' || t === 'repayment') (Ico = Handshake), (fg = c.blue);
+  else if (t === 'refund') (Ico = RotateCcw), (fg = c.green);
+  else if (t === 'adjustment') (Ico = SlidersHorizontal), (fg = c.sub);
+  else if (['lend', 'advance', 'debit', 'borrow', 'credit', 'custom'].includes(t)) (Ico = myNet >= 0 ? ArrowUpRight : ArrowDownLeft), (fg = myNet >= 0 ? c.green : c.red);
+  return <View style={[st.rowIcon, { backgroundColor: fg + (c.dark ? '2A' : '18'), width: 44, height: 44, borderRadius: 14 }]}><Ico size={20} color={fg} /></View>;
+}
+
+/* ---------------- states ---------------- */
+export function Empty({ title, body, cta, onCta, art = 'wallet' }: { title: string; body: string; cta?: string; onCta?: () => void; art?: 'wallet' | 'group' | 'list' | 'people' }) {
+  const c = useTheme();
+  return (
+    <Animated.View entering={FadeIn.duration(400)} style={{ alignItems: 'center', paddingVertical: space.xxl, paddingHorizontal: space.xl, gap: space.md }}>
+      <Svg width={140} height={110} viewBox="0 0 140 110">
+        <Circle cx="70" cy="58" r="50" fill={c.primarySoft} />
+        {art === 'group' && <><Circle cx="52" cy="50" r="14" fill={c.primary} opacity={0.85} /><Circle cx="88" cy="50" r="14" fill="#34D399" /><Rect x="34" y="68" width="72" height="22" rx="11" fill={c.card} /></>}
+        {art === 'people' && <><Circle cx="70" cy="46" r="16" fill={c.primary} /><Rect x="44" y="66" width="52" height="24" rx="12" fill={c.primary} opacity={0.6} /></>}
+        {art === 'list' && [0, 1, 2].map((i) => <Rect key={i} x="36" y={30 + i * 20} width="68" height="12" rx="6" fill={i === 0 ? c.primary : c.card} />)}
+        {art === 'wallet' && <><Rect x="34" y="36" width="72" height="48" rx="12" fill={c.primary} /><Rect x="80" y="52" width="30" height="16" rx="8" fill="#34D399" /></>}
+      </Svg>
+      <Text style={[type.heading, { color: c.text, textAlign: 'center' }]}>{title}</Text>
+      <Text style={[type.body, { color: c.sub, textAlign: 'center' }]}>{body}</Text>
+      {cta && onCta && <Button title={cta} onPress={onCta} style={{ marginTop: space.sm, alignSelf: 'stretch' }} />}
+    </Animated.View>
+  );
+}
+
+export function Loader({ label }: { label?: string }) {
+  const c = useTheme();
+  return (
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.lg, backgroundColor: c.bg }} accessibilityLabel={label ?? 'Loading'}>
+      <Logo size={64} animate="spin" />
+      {label && <Text style={[type.caption, { color: c.sub }]}>{label}</Text>}
+    </View>
+  );
+}
+
+export function Skeleton({ h = 72 }: { h?: number }) {
+  const c = useTheme();
+  const o = useSharedValue(0.5);
+  useEffect(() => { o.value = withRepeat(withTiming(1, { duration: 700 }), -1, true); }, []);
+  const a = useAnimatedStyle(() => ({ opacity: o.value }));
+  return <Animated.View style={[{ height: h, borderRadius: radius.lg, backgroundColor: c.cardAlt }, a]} />;
+}
+
+export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  return <Empty title="Couldn't load this" body={message} cta={onRetry ? 'Try again' : undefined} onCta={onRetry} art="list" />;
+}
+
+/* ---------------- sheet ---------------- */
+export function Sheet({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title: string; children: ReactNode }) {
+  const c = useTheme();
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      <Pressable style={{ flex: 1, backgroundColor: 'rgba(2,6,23,0.45)' }} onPress={onClose} accessibilityLabel="Close" />
+      <View>
+        <View style={{ backgroundColor: c.bg, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, paddingBottom: insets.bottom + space.lg, maxHeight: '88%' }}>
+          <View style={{ alignItems: 'center', paddingTop: 10 }}><View style={{ width: 40, height: 5, borderRadius: 3, backgroundColor: c.border }} /></View>
+          <Text style={[type.heading, { color: c.text, paddingHorizontal: space.xl, paddingTop: space.md }]}>{title}</Text>
+          <ScrollView contentContainerStyle={{ padding: space.xl, gap: space.lg }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+/** Simple picker in a sheet. */
+export function PickerSheet<V extends string>({ visible, onClose, title, options, onPick }: { visible: boolean; onClose: () => void; title: string; options: { value: V; label: string; sub?: string; icon?: ReactNode }[]; onPick: (v: V) => void }) {
+  return (
+    <Sheet visible={visible} onClose={onClose} title={title}>
+      <View>{options.map((o, i) => (
+        <View key={o.value}>{i > 0 && <Divider />}<ListRow icon={o.icon} title={o.label} sub={o.sub} onPress={() => { onPick(o.value); onClose(); }} /></View>
+      ))}</View>
+    </Sheet>
+  );
+}
+
+const st = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, paddingVertical: space.md, minHeight: 60 },
+  iconBtn: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth },
+  btn: { borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  input: { borderWidth: 1.2, borderRadius: radius.md, paddingHorizontal: 14, minHeight: 50, paddingVertical: 10 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderRadius: radius.pill, borderWidth: 1 },
+  rowIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  toast: { position: 'absolute', left: 20, right: 20, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 18, elevation: 8, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 20, shadowOffset: { width: 0, height: 8 } },
+  toastIcon: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+});
+export const styles = st;

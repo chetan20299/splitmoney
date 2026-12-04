@@ -1,0 +1,42 @@
+import { create } from 'zustand';
+import { getSetting, setSetting } from '../db/repo';
+
+export type ThemeMode = 'system' | 'light' | 'dark';
+export type DateFmt = 'DD MMM YYYY' | 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD';
+
+type S = {
+  theme: ThemeMode; currency: string; dateFormat: DateFmt; appLock: boolean; lastGroupId: string | null;
+  rev: number; // bumped after every data mutation → screens re-query
+  load: () => void;
+  set: <K extends 'theme' | 'currency' | 'dateFormat' | 'appLock' | 'lastGroupId'>(k: K, v: S[K]) => void;
+  bump: () => void;
+};
+
+export const useSettings = create<S>((set) => ({
+  theme: 'system', currency: 'INR', dateFormat: 'DD MMM YYYY', appLock: false, lastGroupId: null, rev: 0,
+  load: () => set({
+    theme: (getSetting('theme') as ThemeMode) ?? 'system',
+    currency: getSetting('currency') ?? 'INR',
+    dateFormat: (getSetting('dateFormat') as DateFmt) ?? 'DD MMM YYYY',
+    appLock: getSetting('appLock') === '1',
+    lastGroupId: getSetting('lastGroupId'),
+  }),
+  set: (k, v) => {
+    setSetting(k, typeof v === 'boolean' ? (v ? '1' : '0') : String(v ?? ''));
+    set({ [k]: v } as any);
+  },
+  bump: () => set((s) => ({ rev: s.rev + 1 })),
+}));
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function fmtDate(ymd: string, f: DateFmt = useSettings.getState().dateFormat): string {
+  const [y, m, d] = ymd.split('-');
+  if (!d) return ymd;
+  switch (f) {
+    case 'DD/MM/YYYY': return `${d}/${m}/${y}`;
+    case 'MM/DD/YYYY': return `${m}/${d}/${y}`;
+    case 'YYYY-MM-DD': return ymd;
+    default: return `${Number(d)} ${MONTHS[Number(m) - 1]} ${y}`;
+  }
+}
+export const monthLabel = (ym: string) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;

@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "SplitMoney",
+    "slug": "splitmoney",
+    "version": "1.0.0",
+    "scheme": "splitmoney",
+    "userInterfaceStyle": "automatic",
+    "description": "Split Expenses. Track Everything. Stay Balanced. Offline expense splitting, groups and personal ledger by Chetan Punani.",
+    "platforms": ["web"],
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./public/icons/favicon-32.png"
+    },
+    "plugins": ["expo-router"]
+  }
+}
