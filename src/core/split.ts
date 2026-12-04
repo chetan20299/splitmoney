@@ -105,3 +105,15 @@ export function buildShares(payers: Alloc[], allocs: Alloc[]): Share[] {
   allocs.forEach((a) => (get(a.personId).owed += a.amount));
   return [...m.values()].filter((s) => s.paid || s.owed);
 }
+
+/**
+ * A bill shared with people outside the group: everyone on the bill pays the same per head, and only the
+ * group's heads are recorded. Returns integer minor units; ours + others === total exactly.
+ * e.g. ₹900, 3 people, 2 of them in the group → perHead ₹300, ours ₹600, others ₹300.
+ */
+export function billPart(total: number, people: number, ourHeads: number): { perHead: number; ours: number; others: number } {
+  if (!Number.isInteger(total) || total <= 0) throw new Error('Enter the bill amount');
+  if (!Number.isInteger(people) || !Number.isInteger(ourHeads) || ourHeads < 1 || people <= ourHeads) throw new Error('Count everyone on the bill, including people outside the group');
+  const [ours, others] = apportion(total, [ourHeads, people - ourHeads]);
+  return { perHead: Math.round(total / people), ours, others };
+}

@@ -8,7 +8,8 @@ import { TxnRow, ListCard } from '../../ui/rows';
 import { useData } from '../../state/useData';
 import * as R from '../../db/repo';
 import { fmtDate, useSettings } from '../../state/settings';
-import { exportPdf, personReportBlocks } from '../../services/pdf';
+import { personReportBlocks } from '../../services/pdf';
+import { openPdf as exportPdf } from '../../ui/pdfSheet';
 
 export default function PersonDetail() {
   const c = useTheme();
@@ -75,7 +76,7 @@ export default function PersonDetail() {
         {hist.length ? <ListCard>{hist.map((r) => <TxnRow key={r.src + r.id} r={r} />)}</ListCard> : <Empty art="list" title="No activity" body="Transactions involving this person will appear here." />}
       </Section>
       {hist.length >= limit && <Button variant="secondary" small title="Load more" onPress={() => setLimit(limit + 50)} />}
-      {hist.length > 0 && <Button variant="ghost" title="Download statement (PDF)" icon={<FileText size={16} color={c.primary} />} onPress={() => exportPdf(personReportBlocks(id, cur), { scope: 'person', groupId: null }).catch(showError)} />}
+      {hist.length > 0 && <Button variant="ghost" title="Statement PDF" icon={<FileText size={16} color={c.primary} />} onPress={() => exportPdf(personReportBlocks(id, cur), { scope: 'person', groupId: null }).catch(showError)} />}
     </Screen>
   );
 }

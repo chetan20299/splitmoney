@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { Platform } from 'react-native';
+import { Platform, useWindowDimensions } from 'react-native';
 import { Home, Users, ListOrdered, Wallet, Settings } from '../../ui/icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../ui/theme';
@@ -8,6 +8,7 @@ import { tap } from '../../ui/kit';
 export default function TabsLayout() {
   const c = useTheme();
   const insets = useSafeAreaInsets();
+  const tiny = useWindowDimensions().width < 360; // 320pt phones: 'Transactions' does not fit a fifth of the bar
   return (
     <Tabs
       screenListeners={{ tabPress: () => tap() }}
@@ -24,7 +25,7 @@ export default function TabsLayout() {
       }}>
       <Tabs.Screen name="index" options={{ title: 'Home', tabBarIcon: ({ color, focused }) => <Home size={23} color={color} strokeWidth={focused ? 2.4 : 2} /> }} />
       <Tabs.Screen name="groups" options={{ title: 'Groups', tabBarIcon: ({ color, focused }) => <Users size={23} color={color} strokeWidth={focused ? 2.4 : 2} /> }} />
-      <Tabs.Screen name="transactions" options={{ title: 'Transactions', tabBarIcon: ({ color, focused }) => <ListOrdered size={23} color={color} strokeWidth={focused ? 2.4 : 2} /> }} />
+      <Tabs.Screen name="transactions" options={{ title: 'Transactions', tabBarLabel: tiny ? 'History' : 'Transactions', tabBarIcon: ({ color, focused }) => <ListOrdered size={23} color={color} strokeWidth={focused ? 2.4 : 2} /> }} />
       <Tabs.Screen name="personal" options={{ title: 'Personal', tabBarIcon: ({ color, focused }) => <Wallet size={23} color={color} strokeWidth={focused ? 2.4 : 2} /> }} />
       <Tabs.Screen name="settings" options={{ title: 'Settings', tabBarIcon: ({ color, focused }) => <Settings size={23} color={color} strokeWidth={focused ? 2.4 : 2} /> }} />
     </Tabs>

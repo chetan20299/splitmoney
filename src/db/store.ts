@@ -6,8 +6,9 @@
  */
 export type Row = Record<string, any>;
 
-// Column order = tuple layout on disk. Append-only: never reorder or remove a column of a shipped table.
-const SCHEMA = {
+// Stored records are tuples in this column order. APPEND-ONLY: never reorder, rename or remove a column of a shipped
+// table, or data already on users' devices would be read into the wrong fields. __tests__/schemaCompat.test.ts enforces this.
+export const SCHEMA = {
   people: ['id', 'name', 'phone', 'notes', 'image_uri', 'is_self', 'source_id', 'created_at', 'updated_at'],
   groups: ['id', 'name', 'description', 'category', 'icon', 'color', 'currency', 'archived', 'source_group_id', 'created_at', 'updated_at', 'mem'],
   transactions: ['id', 'group_id', 'kind', 'description', 'notes', 'amount', 'split_mode', 'category', 'payment_method', 'date', 'status', 'source_id', 'created_at', 'updated_at', 'shr'],

@@ -3,8 +3,6 @@ import { settlementPlan } from '../core/split';
 import { formatMoney, sum } from '../core/money';
 import { fmtDate, monthLabel } from '../state/settings';
 import { BRAND } from '../config/brand';
-import { printHtml } from './files';
-import { logExport } from '../db/transfer';
 import { logoSvg } from '../ui/logo';
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -162,10 +160,4 @@ export function fullStatementBlocks(currency: string) {
       { ...(borrowed.blocks[1] as any), heading: 'Borrowing' },
     ] as Block[],
   };
-}
-
-/** Opens the browser's print sheet for the report: "Save as PDF", print, or share from there. */
-export async function exportPdf(r: { title: string; subtitle: string; blocks: Block[] }, meta: { scope: string; groupId: string | null }) {
-  logExport(meta.scope, meta.groupId, 'pdf', `${r.title}.pdf`);
-  await printHtml(reportHtml(r.title, r.subtitle, r.blocks).replace('<title></title>', '').replace('<head>', `<head><title>${esc(BRAND.name)} - ${esc(r.title)}</title>`));
 }

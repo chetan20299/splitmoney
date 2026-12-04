@@ -9,7 +9,8 @@ import { useData } from '../../state/useData';
 import * as R from '../../db/repo';
 import { settlementPlan } from '../../core/split';
 import { formatMoney } from '../../core/money';
-import { exportPdf, groupReportBlocks } from '../../services/pdf';
+import { groupReportBlocks } from '../../services/pdf';
+import { openPdf as exportPdf } from '../../ui/pdfSheet';
 
 type Tab = 'overview' | 'balances' | 'activity' | 'settlements';
 

@@ -4,7 +4,8 @@ import { toInput } from '../core/money';
 import * as R from '../db/repo';
 import { BRAND } from '../config/brand';
 import { shareText } from './files';
-import { exportPdf, groupReportBlocks, fullStatementBlocks } from './pdf';
+import { groupReportBlocks, fullStatementBlocks } from './pdf';
+import { openPdf as exportPdf } from '../ui/pdfSheet';
 
 export type Format = 'json' | 'bluetooth' | 'csv' | 'pdf';
 export type ShareOpts = { scope: 'group' | 'full'; groupId?: string; format: Format; includeContactInfo: boolean; password?: string; currency: string };

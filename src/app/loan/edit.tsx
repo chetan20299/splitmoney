@@ -20,7 +20,7 @@ const METHODS = ['Cash', 'UPI', 'Card', 'Bank', 'Other'];
 
 export default function LoanEdit() {
   const c = useTheme();
-  const p = useLocalSearchParams<{ id?: string; type?: R.LoanType; personId?: string }>();
+  const p = useLocalSearchParams<{ id?: string; type?: R.LoanType; personId?: string; amount?: string; description?: string }>();
   const ex = p.id ? R.getLoan(p.id) : undefined;
   const cur = useSettings((s) => s.currency);
   const [id] = useState(p.id ?? newId());
@@ -30,10 +30,10 @@ export default function LoanEdit() {
   const [people, setPeople] = useState(R.listPeople().filter((x) => !x.is_self));
   const [personId, setPersonId] = useState<string | undefined>(ex?.person_id ?? p.personId);
   const [newName, setNewName] = useState('');
-  const [amount, setAmount] = useState<number | null>(ex?.amount ?? null);
+  const [amount, setAmount] = useState<number | null>(ex?.amount ?? (p.amount && /^\d+$/.test(p.amount) ? Number(p.amount) : null));
   const [date, setDate] = useState(ex?.date ?? today());
   const [due, setDue] = useState<string | null>(ex?.due_date ?? null);
-  const [description, setDescription] = useState(ex?.description ?? '');
+  const [description, setDescription] = useState(ex?.description ?? p.description ?? '');
   const [notes, setNotes] = useState(ex?.notes ?? '');
   const [method, setMethod] = useState<string | null>(ex?.payment_method ?? null);
 

@@ -11,6 +11,8 @@
     "expo-constants": "~58.0.16",
     "expo-linking": "~58.0.17",
     "expo-router": "~58.0.34",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
     "lucide-react-native": "^1.86.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",

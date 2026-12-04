@@ -2,12 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AppState, View, Text } from 'react-native';
 import { Stack, router } from 'expo-router';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { openStore, onPersistError } from '../db/store';
+import { openStore, onPersistError, flushed } from '../db/store';
 import { getSelf } from '../db/repo';
 import { useSettings } from '../state/settings';
 import { useTheme, type, space } from '../ui/theme';
 import { Button, Logo, ToastHost, DialogHost, showError } from '../ui/kit';
 import { unlock } from '../services/lock';
+import { PdfHost } from '../ui/pdfSheet';
+import { warmPdf } from '../services/pdfFile';
 import { BRAND } from '../config/brand';
 
 // Load the local database from IndexedDB once, before any screen reads it.
@@ -15,24 +17,41 @@ let boot: Promise<void> | null = null;
 const start = () => (boot ??= openStore().then(() => {
   useSettings.getState().load();
   onPersistError((e) => { console.warn(e); showError(new Error('save failed')); });
-  if ('serviceWorker' in navigator && !__DEV__) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && !__DEV__) {
+    const updating = !!navigator.serviceWorker.controller; // false on the very first install
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    // A new version took over. Your data is untouched (it lives in IndexedDB, not in the app cache), but this page still
+    // runs the old code: reload quietly the next time the app goes to the background, after pending saves are written.
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!updating) return;
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushed().finally(() => location.reload()); });
+    });
+  }
 }));
 
 export default function Root() {
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   useEffect(() => {
     let alive = true;
-    // Keep the intro animation on screen briefly so launch feels deliberate rather than flickery.
-    Promise.all([start(), new Promise((r) => setTimeout(r, 650))])
+    // The launch screen in index.html is already showing; let its intro play out (≥0.6s from page start), no longer.
+    Promise.all([start(), new Promise((r) => setTimeout(r, Math.max(0, 600 - performance.now())))])
       .then(() => alive && setState('ready'))
       .catch((e) => { console.warn(e); if (alive) setState('error'); });
     return () => { alive = false; };
   }, []);
+  useEffect(() => { if (state !== 'loading') hideLaunchScreen(); }, [state]);
   return (
     <SafeAreaProvider>
-      {state === 'ready' ? <App /> : <Splash error={state === 'error'} />}
+      {state === 'ready' ? <App /> : state === 'error' ? <Splash error /> : null}
     </SafeAreaProvider>
   );
+}
+
+/** Fade out the HTML launch screen (index.html) once the first app screen is ready underneath it. */
+function hideLaunchScreen() {
+  const el = document.getElementById('splash');
+  if (!el) return;
+  requestAnimationFrame(() => { el.classList.add('out'); setTimeout(() => el.remove(), 320); });
 }
 
 function Splash({ error }: { error: boolean }) {
@@ -54,10 +73,14 @@ function App() {
 
   // Browser chrome, iOS status bar area and overscroll follow the app theme.
   useEffect(() => {
-    document.documentElement.style.backgroundColor = c.bg;
-    document.body.style.backgroundColor = c.bg;
+    document.documentElement.style.setProperty('--bg', c.bg);
+    document.documentElement.setAttribute('data-bg', c.dark ? 'dark' : 'light');
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', c.bg);
+    try { localStorage.setItem('sm-bg', c.bg); } catch {} // next launch paints this colour on the first frame
   }, [c.bg]);
+
+  // Get the PDF engine and fonts ready while the user is idle, so reports open instantly.
+  useEffect(() => { const t = setTimeout(() => (window.requestIdleCallback ?? setTimeout)(() => warmPdf()), 2500); return () => clearTimeout(t); }, []);
 
   // First run → onboarding.
   useEffect(() => { if (!getSelf()) router.replace('/onboarding'); }, []);
@@ -80,6 +103,7 @@ function App() {
         <Stack.Screen name="settle" options={{ animation: 'slide_from_bottom' }} />
       </Stack>
       <ToastHost />
+      <PdfHost />
       <DialogHost />
       {locked && <LockScreen onUnlock={() => setLocked(false)} />}
     </View>

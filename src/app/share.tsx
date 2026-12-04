@@ -16,7 +16,7 @@ const METHODS: { f: Format; icon: any; title: string; sub: string }[] = [
     sub: isIOS ? 'Send directly to a nearby iPhone or iPad — no internet needed' : 'Pick “Bluetooth” or “Quick Share” in the next screen — no internet needed' },
   { f: 'json', icon: FileJson, title: 'SplitMoney file', sub: 'Download or send via any app. Import it with “Restore & import”' },
   { f: 'csv', icon: SheetIcon, title: 'Spreadsheet (CSV)', sub: 'For Excel / Sheets. Cannot be imported back' },
-  { f: 'pdf', icon: FileText, title: 'PDF report', sub: 'Printable statement — choose “Save as PDF” on the print screen' },
+  { f: 'pdf', icon: FileText, title: 'PDF report', sub: 'A4 report — preview, then share or download the PDF' },
 ];
 
 export default function ShareScreen() {

@@ -1,8 +1,7 @@
 import React, { ReactNode, useEffect, useState } from 'react';
 import {
   View, Text, Pressable, TextInput, ScrollView, Modal, ActivityIndicator, StyleSheet,
-  TextInputProps, ViewStyle, Image,
-} from 'react-native';
+  TextInputProps, ViewStyle, Image, useWindowDimensions } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { FadeIn, FadeInDown, useSharedValue, useAnimatedStyle, withRepeat, withTiming, withSpring, withSequence, ZoomIn, FadeOut, SlideInDown } from 'react-native-reanimated';
 import { router } from 'expo-router';
@@ -204,13 +203,15 @@ export function Button({ title, onPress, variant = 'primary', icon, loading, dis
   const bg = { primary: c.primary, secondary: c.primarySoft, ghost: 'transparent', danger: c.redSoft }[variant];
   const fg = { primary: c.onPrimary, secondary: c.dark ? '#BFDBFE' : c.primary, ghost: c.primary, danger: c.red }[variant];
   const off = disabled || loading;
+  const { width } = useWindowDimensions();
+  const narrow = width < 380, tiny = width < 360; // iPhone SE / mini: tighter padding, and drop icons beside text at 320pt
   return (
-    <Pressable onPress={() => { if (!off) { tap(); onPress(); } }} disabled={off} accessibilityRole="button" accessibilityState={{ disabled: !!off }}
-      style={({ pressed }) => [st.btn, { backgroundColor: bg, opacity: off ? 0.5 : pressed ? 0.85 : 1, minHeight: small ? 40 : 52, paddingHorizontal: small ? 14 : 20 }, style]}>
+    <Pressable onPress={() => { if (!off) { tap(); onPress(); } }} disabled={off} accessibilityRole="button" accessibilityLabel={title || undefined} accessibilityState={{ disabled: !!off }}
+      style={({ pressed }) => [st.btn, { backgroundColor: bg, opacity: off ? 0.5 : pressed ? 0.85 : 1, minHeight: small ? 40 : 52, gap: narrow ? 6 : 8, paddingHorizontal: !title ? 0 : small ? 14 : narrow ? 12 : 20 }, style]}>
       {loading ? <ActivityIndicator color={fg} /> : (
         <>
-          {icon}
-          <Text style={[small ? type.caption : type.bodyStrong, { color: fg, fontWeight: '700' }]} numberOfLines={1}>{title}</Text>
+          {(!tiny || !title) && icon}
+          {!!title && <Text style={[small ? type.caption : type.bodyStrong, { color: fg, fontWeight: '700', flexShrink: 1 }, narrow && !small && { fontSize: 15 }]} numberOfLines={1}>{title}</Text>}
         </>
       )}
     </Pressable>
@@ -262,15 +263,19 @@ export function AmountInput({ value, onChange, currency, autoFocus, label = 'Amo
     setPrev(value);
     if (value != null && parseAmount(text) !== value) setText(toInput(value));
   }
+  const [focus, setFocus] = useState(false);
   const bad = text.length > 0 && parseAmount(text) == null;
+  const size = text.length > 10 ? 26 : text.length > 7 ? 30 : 34; // long amounts shrink instead of leaving the card
   return (
-    <View style={{ alignItems: 'center', paddingVertical: space.sm }}>
+    <View style={{ alignItems: 'center', paddingVertical: space.sm, maxWidth: '100%' }}>
       <Text style={[type.micro, { color: c.sub }]}>{label}</Text>
-      <View style={[st.row, { gap: 4, marginTop: 4 }]}>
-        <Text style={[type.display, { color: c.sub, fontSize: 30 }]}>{CURRENCIES[currency]?.symbol.trim() ?? currency}</Text>
-        <TextInput value={text} autoFocus={autoFocus} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={c.faint} accessibilityLabel={label}
+      <View style={[st.row, { gap: 4, marginTop: 4, maxWidth: '100%', borderBottomWidth: 2, borderColor: focus ? c.primary : 'transparent', paddingHorizontal: 6 }]}>
+        <Text style={[type.display, { color: c.sub, fontSize: size - 4 }]}>{CURRENCIES[currency]?.symbol.trim() ?? currency}</Text>
+        <TextInput value={text} autoFocus={autoFocus} keyboardType="decimal-pad" inputMode="decimal" placeholder="0" placeholderTextColor={c.faint} accessibilityLabel={label}
+          onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
           onChangeText={(t) => { const clean = t.replace(/[^0-9.]/g, ''); setText(clean); onChange(parseAmount(clean)); }}
-          style={[type.display, { color: bad ? c.red : c.text, minWidth: 60, paddingVertical: 4, textAlign: 'center' }]} maxLength={14} />
+          // Width follows the digits (an <input> is ~20 characters wide by default, which overflowed the card).
+          style={[type.display, { fontSize: size, color: bad ? c.red : c.text, width: `${Math.max(text.length, 1) + 0.6}ch` as any, maxWidth: '100%', flexShrink: 1, minWidth: 0, paddingVertical: 4, textAlign: 'center' }]} maxLength={14} />
       </View>
       {bad && <Text style={[type.caption, { color: c.red }]}>Enter a valid amount (max 2 decimals)</Text>}
     </View>
@@ -436,8 +441,8 @@ export function ListRow({ icon, title, sub, right, onPress, danger, chevron = tr
       style={({ pressed }) => [st.row, { gap: space.md, paddingVertical: 12, opacity: pressed ? 0.6 : 1, minHeight: 52 }]}>
       {icon && <View style={[st.rowIcon, { backgroundColor: danger ? c.redSoft : c.cardAlt }]}>{icon}</View>}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={[type.bodyStrong, { color: danger ? c.red : c.text }]} numberOfLines={1}>{title}</Text>
-        {!!sub && <Text style={[type.caption, { color: c.sub }]} numberOfLines={2}>{sub}</Text>}
+        <Text style={[type.bodyStrong, { color: danger ? c.red : c.text }]} numberOfLines={2}>{title}</Text>
+        {!!sub && <Text style={[type.caption, { color: c.sub }]} numberOfLines={3}>{sub}</Text>}
       </View>
       {right}
       {onPress && chevron && !right && <ChevronRight size={18} color={c.faint} />}

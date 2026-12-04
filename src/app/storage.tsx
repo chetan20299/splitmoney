@@ -33,8 +33,7 @@ export default function Storage() {
           <Divider />
           <ListRow icon={ic(HardDrive)} title="Offline app files" sub="Lets SplitMoney open without internet" right={<T v="bodyStrong">{r.cache != null ? fmtBytes(r.cache) : '—'}</T>} chevron={false} />
           <Divider />
-          <ListRow icon={ic(ShieldCheck)} title="Protected from clean-up" sub={r.persisted ? 'Yes — the browser will not remove your data to free space' : 'Not yet — add SplitMoney to your home screen to protect it'} chevron={false}
-            right={r.usage != null && r.quota ? <T v="caption" color={c.sub}>{fmtBytes(r.usage)} of {fmtBytes(r.quota)}</T> : undefined} />
+          <ListRow icon={ic(ShieldCheck)} title="Protected from clean-up" sub={`${r.persisted ? 'Yes — the browser will not remove your data to free space' : 'Not yet — add SplitMoney to your home screen to protect it'}${r.usage != null && r.quota ? ` · ${fmtBytes(r.usage)} used of ${fmtBytes(r.quota)}` : ''}`} chevron={false} />
         </ListCard>
       )}
       <Section title="Clean up">

@@ -2,11 +2,12 @@ import React, { useState } from 'react';
 import { View } from 'react-native';
 import { FileText, Users, User, ArrowUpRight, ArrowDownLeft, CalendarDays, BookOpen } from '../ui/icons';
 import { useTheme, space } from '../ui/theme';
-import { Screen, ListRow, Divider, PickerSheet, showError, useToast, Loader, Avatar, GroupIcon, T } from '../ui/kit';
+import { Screen, ListRow, Divider, PickerSheet, showError, Loader, Avatar, GroupIcon, T } from '../ui/kit';
 import { ListCard } from '../ui/rows';
 import * as R from '../db/repo';
 import { useSettings, monthLabel } from '../state/settings';
-import { exportPdf, groupReportBlocks, personReportBlocks, loansReportBlocks, monthlyReportBlocks, fullStatementBlocks } from '../services/pdf';
+import { groupReportBlocks, personReportBlocks, loansReportBlocks, monthlyReportBlocks, fullStatementBlocks } from '../services/pdf';
+import { openPdf as exportPdf } from '../ui/pdfSheet';
 
 export default function Reports() {
   const c = useTheme();
@@ -15,14 +16,14 @@ export default function Reports() {
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Parameters<typeof exportPdf>[0], meta: { scope: string; groupId: string | null }) => {
     setBusy(true);
-    try { await exportPdf(fn(), meta); useToast.getState().show('PDF ready'); } catch (e) { showError(e); } finally { setBusy(false); }
+    try { await exportPdf(fn(), meta); } catch (e) { showError(e); } finally { setBusy(false); }
   };
   const months = R.activeMonths().map((ym) => ({ ym }));
   const ic = (I: any) => <I size={18} color={c.text} />;
   if (busy) return <Screen title="PDF reports"><View style={{ height: 300 }}><Loader label="Building your PDF…" /></View></Screen>;
   return (
     <Screen title="PDF reports" subtitle="A4, generated offline">
-      <T v="caption" color={c.sub}>Each report opens your browser's print screen. Choose “Save as PDF” to keep a file, or print it.</T>
+      <T v="caption" color={c.sub}>Each report opens a preview right away and creates an A4 PDF on this device. Then share it (WhatsApp, Mail, Files…) or download it.</T>
       <ListCard>
         <ListRow icon={ic(Users)} title="Group report" sub="Members, contributions, balances, settlements, all transactions" onPress={() => setPick('group')} />
         <Divider />

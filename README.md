@@ -9,8 +9,9 @@ Offline expense splitting, multiple groups and a personal lending/borrowing ledg
 
 - Groups with icon, colour, archive/restore, per-group balances and settlement suggestions.
 - Split equally, by exact amounts, percentages or shares; selected participants only; multiple payers; refunds; partial/full settlements; cancel/restore; audit log; receipt photos.
+- Bills shared with people outside the group: enter the whole bill and how many people shared it; only the group's part is recorded (e.g. ₹900 for 3, two of you in the group → ₹600), then settle inside the group as usual.
 - Personal ledger: lend, borrow, credit, debit, advance, custom; partial repayments; overdue tracking.
-- Dashboard, filterable paged history, PDF reports (via the browser's print → Save as PDF).
+- Dashboard, filterable paged history, PDF reports: instant preview, a real A4 PDF created on the device (jsPDF, Noto Sans subset with ₹), then Share or Download.
 - Group-only or full backups as validated, checksummed, optionally AES-256 encrypted files; import with preview, merge / copy / skip, atomic rollback.
 - Share sheet on phones (Bluetooth, Quick Share, AirDrop, any app); download on desktop.
 - Light/dark/system theme, currency & date format, app lock (Face ID / fingerprint / device PIN via WebAuthn), storage view.
@@ -45,5 +46,7 @@ Or from the CLI: `npx vercel` (preview) / `npx vercel --prod`.
 ## How data is stored
 
 `src/db/store.ts` keeps every table in memory for instant synchronous reads and persists each record to IndexedDB (`splitmoney` database, one object store per table) as a compact tuple. A transaction's shares and a group's members are nested inside their parent record. Writes inside `tx()` are all-or-nothing and reach IndexedDB in one batch. See `docs/DATABASE_SCHEMA.md`.
+
+Updates never touch your data: records live in IndexedDB, the service worker only replaces its own app-file cache, and stored columns are append-only (`__tests__/schemaCompat.test.ts` fails the build if a shipped column is moved or removed). An open app reloads to the new version the next time it goes to the background.
 
 Branding lives in `src/config/brand.ts`; the logo in `src/ui/logo.tsx` (`scripts/gen-icons.mjs` renders the same mark to PNG icons).

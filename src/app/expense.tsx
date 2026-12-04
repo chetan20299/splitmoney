@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text, Pressable, TextInput, ScrollView } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Check } from '../ui/icons';
+import { Check, Minus, Plus, UserPlus } from '../ui/icons';
 import { useTheme, type, space, radius } from '../ui/theme';
-import { Screen, Card, Section, Chip, AmountInput, Field, DateField, Segmented, Avatar, Row, Button, act, GroupIcon, Empty, T, goBack } from '../ui/kit';
+import { Screen, Card, Section, Chip, AmountInput, Field, DateField, Segmented, Avatar, Row, Button, act, GroupIcon, Empty, T, goBack, Toggle, Divider } from '../ui/kit';
 import * as R from '../db/repo';
-import { computeSplit, buildShares, SplitMode, Alloc } from '../core/split';
+import { computeSplit, buildShares, billPart, SplitMode, Alloc } from '../core/split';
 import { formatMoney, parseAmount, toInput, sum } from '../core/money';
 import { newId, today } from '../core/id';
 import { useSettings } from '../state/settings';
@@ -59,6 +59,10 @@ export default function ExpenseScreen() {
   const [inputs, setInputs] = useState<Record<string, string>>(() => Object.fromEntries(editShares.filter((s) => s.owed > 0).map((s) => [s.personId,
     editing?.split_mode === 'exact' ? toInput(s.owed) : editing?.split_mode === 'percent' ? toInput(s.input ?? 0) : String(s.input ?? 1)])));
   const [saving, setSaving] = useState(false);
+  // Bill shared with people outside this group: amount entered = whole bill; only the group's heads are recorded.
+  const [outside, setOutside] = useState(false);
+  const [people, setPeople] = useState(0);
+  const [lendRest, setLendRest] = useState(false);
 
   // Switching group: default participants = everyone in that group.
   const switchGroup = (gid: string) => {
@@ -73,8 +77,15 @@ export default function ExpenseScreen() {
   const toggle = (id: string) => setParts((x) => (x.includes(id) ? x.filter((y) => y !== id) : [...members.map((m) => m.id).filter((m) => x.includes(m) || m === id)]));
 
   const currency = group?.currency;
+  const shareVal = (id: string) => (/^\d{1,4}$/.test(inputs[id] ?? '') ? Number(inputs[id]) : 1);
+  const ourHeads = mode === 'shares' ? sum(parts.map(shareVal)) : parts.length; // a member's extra guest = one more share
+  const heads = Math.max(people, ourHeads + 1); // at least one person from outside
+  const bill = outside && amount && ourHeads > 0 ? billPart(amount, heads, ourHeads) : null;
+  const amt = outside ? bill?.ours ?? null : amount; // what this group records
+
   const calc = ((): { allocs?: Alloc[]; payers?: Alloc[]; error?: string; left?: number } => {
-    if (!amount) return { error: 'Enter an amount' };
+    const amount = amt;
+    if (!amount) return { error: outside ? 'Enter the total bill' : 'Enter an amount' };
     if (!parts.length) return { error: 'Select who shares this' };
     let payers: Alloc[];
     if (multiPay) {
@@ -105,10 +116,16 @@ export default function ExpenseScreen() {
     setSaving(true);
     const inputFor = (id: string) => (mode === 'equal' ? null : mode === 'shares' ? Number(inputs[id] || 1) : parseAmount(inputs[id] ?? '') ?? 0);
     const shares = buildShares(calc.payers, calc.allocs).map((s) => ({ ...s, input: parts.includes(s.personId) ? inputFor(s.personId) : null }));
-    const r = act(() => R.saveTxn({ id: txnId, groupId, kind, description: description.trim() || (kind === 'refund' ? 'Refund' : categories.find((x) => x.id === category)?.name ?? 'Expense'),
-      notes, amount: amount!, splitMode: mode, category, paymentMethod: method, date, shares }, { isNew: !editing }), editing ? 'Expense updated' : kind === 'refund' ? 'Refund recorded' : 'Expense added');
+    const desc = description.trim() || (kind === 'refund' ? 'Refund' : categories.find((x) => x.id === category)?.name ?? 'Expense');
+    // Keep the whole-bill maths with the expense so anyone can see how the group's part was worked out.
+    const billNote = bill ? `Whole bill ${formatMoney(amount!, currency)} for ${heads} people (${formatMoney(bill.perHead, currency)} each). This group's part: ${ourHeads} of ${heads}. The other ${heads - ourHeads} paid ${formatMoney(bill.others, currency)} outside the group.` : '';
+    const r = act(() => R.saveTxn({ id: txnId, groupId, kind, description: desc,
+      notes: [billNote, notes.split('\n').filter((l) => !l.startsWith('Whole bill ')).join('\n').trim()].filter(Boolean).join('\n'), amount: amt!, splitMode: mode, category, paymentMethod: method, date, shares }, { isNew: !editing }), editing ? 'Expense updated' : kind === 'refund' ? 'Refund recorded' : 'Expense added');
     setSaving(false);
-    if (r) { useSettings.getState().set('lastGroupId', groupId); goBack(); }
+    if (!r) return;
+    useSettings.getState().set('lastGroupId', groupId);
+    if (bill && lendRest && iPaidAll && kind === 'expense') router.replace({ pathname: '/loan/edit', params: { type: 'lend', amount: String(bill.others), description: `${desc} — share of the bill` } });
+    else goBack();
   };
 
   if (!groups.length && !editing) return <Screen title="Split expense"><Empty art="group" title="Create a group first" body="Expenses live inside groups so balances never mix." cta="Create group" onCta={() => router.replace({ pathname: '/group/edit', params: { hint: 'expense' } })} /></Screen>;
@@ -116,6 +133,7 @@ export default function ExpenseScreen() {
   const myShare = self && calc.allocs ? (calc.allocs.find((a) => a.personId === self.id)?.amount ?? 0) : 0;
   const myPaid = self && calc.payers ? sum(calc.payers.filter((x) => x.personId === self.id).map((x) => x.amount)) : 0;
   const myNet = (myPaid - myShare) * (kind === 'refund' ? -1 : 1);
+  const iPaidAll = !!self && !multiPay && payer === self.id;
 
   return (
     <Screen title={editing ? 'Edit expense' : kind === 'refund' ? 'Record refund' : 'Split an expense'}
@@ -136,7 +154,30 @@ export default function ExpenseScreen() {
 
       <Step n={editing ? 1 : 2} title="Amount & details">
         <Card>
-          <AmountInput value={amount} onChange={setAmount} currency={group?.currency ?? 'INR'} autoFocus={!editing} />
+          <AmountInput value={amount} onChange={setAmount} currency={group?.currency ?? 'INR'} autoFocus={!editing} label={outside ? 'Total bill (everyone)' : 'Amount'} />
+          {/* Always offered, off by default: most bills are only the group's. */}
+          {(
+            <View style={{ gap: space.md, marginBottom: space.md }}>
+              <Divider />
+              <Toggle label="Bill includes people outside this group" sub={outside ? undefined : 'e.g. 2 of you ate with 1 friend: enter the full bill, record only your part'}
+                value={outside} onChange={(v) => { setOutside(v); if (v && people <= ourHeads) setPeople(ourHeads + 1); }} />
+              {outside && (
+                <>
+                  <Row>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <T v="bodyStrong">People on the bill</T>
+                      <T v="caption" color={c.sub}>Everyone who shared it, including you</T>
+                    </View>
+                    <Stepper value={heads} min={ourHeads + 1} onChange={setPeople} />
+                  </Row>
+                  <BillBreakdown bill={bill} heads={heads} ourHeads={ourHeads} currency={currency} />
+                  {bill && iPaidAll && kind === 'expense' && (
+                    <Toggle label={`I paid the whole bill (${formatMoney(amount!, currency)})`} sub={`Next, record the ${formatMoney(bill.others, currency)} the others owe you in Personal`} value={lendRest} onChange={setLendRest} />
+                  )}
+                </>
+              )}
+            </View>
+          )}
           <Field label="What was it for?" placeholder={kind === 'refund' ? 'e.g. Hotel deposit returned' : 'e.g. Dinner at Marina'} value={description} onChangeText={setDescription} maxLength={120} />
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingTop: space.md }}>
             {categories.map((k) => <Chip key={k.id} label={k.name} selected={category === k.id} onPress={() => setCategory(k.id)} />)}
@@ -163,7 +204,7 @@ export default function ExpenseScreen() {
               <Avatar name={m.name} size={32} />
               <Text style={[type.body, { color: c.text, flex: 1 }]} numberOfLines={1}>{nameOf(m.id)}</Text>
               <TextInput value={payAmts[m.id] ?? ''} onChangeText={(t) => setPayAmts({ ...payAmts, [m.id]: t.replace(/[^0-9.]/g, '') })} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={c.faint}
-                accessibilityLabel={`${nameOf(m.id)} paid`} style={[type.amount, { color: c.text, borderWidth: 1, borderColor: c.border, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 8, minWidth: 110, textAlign: 'right' }]} />
+                accessibilityLabel={`${nameOf(m.id)} paid`} style={[type.amount, { color: c.text, borderWidth: 1, borderColor: c.border, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 8, width: 104, textAlign: 'right' }]} />
             </Row>
           ))}
         </Card>
@@ -201,14 +242,18 @@ export default function ExpenseScreen() {
             return (
               <Row key={id} gap={space.md} style={{ paddingVertical: 10 }}>
                 <Avatar name={nameOf(id)} size={34} />
-                <Text style={[type.bodyStrong, { color: c.text, flex: 1 }]} numberOfLines={1}>{nameOf(id)}</Text>
+                {/* Name with the resulting share under it, so the input never squeezes the name on small phones. */}
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[type.bodyStrong, { color: c.text }]} numberOfLines={1}>{nameOf(id)}</Text>
+                  {mode !== 'equal' && <Text style={[type.caption, { color: share != null ? c.sub : c.faint, fontWeight: '700' }]} numberOfLines={1}>{share != null ? formatMoney(share, group?.currency) : '—'}</Text>}
+                </View>
                 {mode !== 'equal' && (
                   <TextInput value={inputs[id] ?? ''} onChangeText={(t) => setInputs({ ...inputs, [id]: mode === 'shares' ? t.replace(/\D/g, '') : t.replace(/[^0-9.]/g, '') })}
                     keyboardType={mode === 'shares' ? 'number-pad' : 'decimal-pad'} placeholder={mode === 'shares' ? '1' : mode === 'percent' ? '%' : '0'} placeholderTextColor={c.faint}
                     accessibilityLabel={`${nameOf(id)} ${mode}`}
-                    style={[type.amount, { color: c.text, borderWidth: 1, borderColor: c.border, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 6, width: 84, textAlign: 'right' }]} />
+                    style={[type.amount, { color: c.text, borderWidth: 1, borderColor: c.border, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 6, width: 88, textAlign: 'right' }]} />
                 )}
-                <Text style={[type.amount, { color: share != null ? c.text : c.faint, minWidth: 86, textAlign: 'right' }]} numberOfLines={1} adjustsFontSizeToFit>{share != null ? formatMoney(share, group?.currency) : '—'}</Text>
+                {mode === 'equal' && <Text style={[type.amount, { color: share != null ? c.text : c.faint, textAlign: 'right' }]} numberOfLines={1}>{share != null ? formatMoney(share, group?.currency) : '—'}</Text>}
               </Row>
             );
           })}
@@ -221,5 +266,45 @@ export default function ExpenseScreen() {
         <Field label="Notes" placeholder="Anything to remember" value={notes ?? ''} onChangeText={setNotes} multiline maxLength={2000} />
       </Section>
     </Screen>
+  );
+}
+
+function Stepper({ value, min, onChange }: { value: number; min: number; onChange: (v: number) => void }) {
+  const c = useTheme();
+  const btn = (label: string, icon: React.ReactNode, next: number, off: boolean) => (
+    <Pressable onPress={() => !off && onChange(next)} disabled={off} hitSlop={6} accessibilityRole="button" accessibilityLabel={label}
+      style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: c.primarySoft, opacity: off ? 0.4 : pressed ? 0.7 : 1 })}>
+      {icon}
+    </Pressable>
+  );
+  return (
+    <Row gap={space.sm}>
+      {btn('One person fewer', <Minus size={18} color={c.primary} />, value - 1, value <= min)}
+      <Text style={[type.heading, { color: c.text, minWidth: 30, textAlign: 'center', fontVariant: ['tabular-nums'] }]} accessibilityLabel={`${value} people on the bill`}>{value}</Text>
+      {btn('One person more', <Plus size={18} color={c.primary} />, value + 1, value >= 99)}
+    </Row>
+  );
+}
+
+function BillBreakdown({ bill, heads, ourHeads, currency }: { bill: ReturnType<typeof billPart> | null; heads: number; ourHeads: number; currency?: string }) {
+  const c = useTheme();
+  const m = (v: number) => formatMoney(v, currency);
+  const others = heads - ourHeads;
+  return (
+    <View style={{ borderRadius: radius.md, backgroundColor: c.primarySoft, padding: space.md, gap: 8 }} accessibilityLiveRegion="polite">
+      <Row gap={space.sm}>
+        <UserPlus size={16} color={c.primary} />
+        <Text style={[type.caption, { color: c.text, flex: 1 }]}>{bill ? `${m(bill.perHead)} per person · ${heads} people` : `${heads} people on the bill`}</Text>
+      </Row>
+      <Row>
+        <Text style={[type.bodyStrong, { color: c.text, flex: 1 }]}>This group’s part · {ourHeads} {ourHeads === 1 ? 'person' : 'people'}</Text>
+        <Text style={[type.amount, { color: c.primary }]}>{bill ? m(bill.ours) : '—'}</Text>
+      </Row>
+      <Row>
+        <Text style={[type.caption, { color: c.sub, flex: 1 }]}>Outside the group · {others} {others === 1 ? 'person pays' : 'people pay'} their own</Text>
+        <Text style={[type.caption, { color: c.sub, fontWeight: '700' }]}>{bill ? m(bill.others) : '—'}</Text>
+      </Row>
+      <T v="caption" color={c.sub}>Only the group’s part is recorded below. Choose who paid it and how to split it — then settle up inside the group as usual.</T>
+    </View>
   );
 }

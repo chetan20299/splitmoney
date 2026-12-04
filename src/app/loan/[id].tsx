@@ -44,11 +44,13 @@ export default function LoanDetail() {
       <Card>
         <Row gap={space.md}>
           <Avatar name={l.person_name} size={52} />
-          <View style={{ flex: 1 }}>
-            <Text style={[type.caption, { color: c.sub }]}>{l.outstanding === 0 ? 'Settled' : out ? `${l.person_name} owes you` : `You owe ${l.person_name}`}</Text>
-            <Text style={[type.display, { color: l.outstanding === 0 ? c.blue : out ? c.green : c.red, fontSize: 30 }]}>{l.outstanding === 0 ? m(l.amount) : formatMoney(out ? l.outstanding : -l.outstanding, cur, { sign: true })}</Text>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Row>
+              <Text style={[type.caption, { color: c.sub, flex: 1 }]} numberOfLines={1}>{l.outstanding === 0 ? 'Settled' : out ? `${l.person_name} owes you` : `You owe ${l.person_name}`}</Text>
+              {l.outstanding === 0 ? <Badge status="settled" /> : l.overdue ? <Badge status="overdue" /> : <Badge status="pending" />}
+            </Row>
+            <Text style={[type.display, { color: l.outstanding === 0 ? c.blue : out ? c.green : c.red, fontSize: 30 }]} numberOfLines={1}>{l.outstanding === 0 ? m(l.amount) : formatMoney(out ? l.outstanding : -l.outstanding, cur, { sign: true })}</Text>
           </View>
-          {l.outstanding === 0 ? <Badge status="settled" /> : l.overdue ? <Badge status="overdue" /> : <Badge status="pending" />}
         </Row>
         <View style={{ marginTop: space.lg, gap: 6 }}>
           <Progress value={l.repaid / l.amount} color={out ? c.green : c.orange} />

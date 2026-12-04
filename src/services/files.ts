@@ -22,13 +22,14 @@ export async function shareText(baseName: string, content: string, kind: Exclude
   const name = `${safeName(baseName)}-${stamp()}${ext}`;
   const file = new File([content], name, { type: MIME[kind] });
   logExport(meta.scope, meta.groupId, kind, name);
-  await shareOrDownload(file, kind === 'bluetooth');
+  await shareFile(file, kind === 'bluetooth');
 }
 
-async function shareOrDownload(file: File, preferShare: boolean) {
+/** Share sheet when the device can share files (always on phones, or when asked), otherwise a download. */
+export async function shareFile(file: File, preferShare: boolean): Promise<'shared' | 'cancelled' | 'downloaded'> {
   if (nav.canShare?.({ files: [file] }) && (preferShare || isIOS || isAndroid)) {
-    try { await nav.share({ files: [file], title: file.name }); return; }
-    catch (e: any) { if (e?.name === 'AbortError') return; } // user closed the sheet; anything else → download
+    try { await nav.share({ files: [file], title: file.name }); return 'shared'; }
+    catch (e: any) { if (e?.name === 'AbortError') return 'cancelled'; } // user closed the sheet; anything else → download
   }
   const url = URL.createObjectURL(file);
   const a = Object.assign(document.createElement('a'), { href: url, download: file.name });
@@ -36,6 +37,7 @@ async function shareOrDownload(file: File, preferShare: boolean) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return 'downloaded';
 }
 
 /** Ask the user for a file (backup to import). Resolves with its text, or null if nothing was chosen. */
@@ -69,24 +71,6 @@ export async function pickImage(max = 1024): Promise<string | null> {
   return canvas.toDataURL('image/jpeg', 0.72);
 }
 
-/** Print an HTML document through the browser (Save as PDF / share from the print sheet). */
-export function printHtml(html: string) {
-  return new Promise<void>((resolve) => {
-    const frame = Object.assign(document.createElement('iframe'), { title: 'print' });
-    Object.assign(frame.style, { position: 'fixed', right: '0', bottom: '0', width: '0', height: '0', border: '0' });
-    frame.onload = () => {
-      const w = frame.contentWindow!;
-      const cleanup = () => { setTimeout(() => frame.remove(), 1000); resolve(); };
-      w.addEventListener('afterprint', cleanup, { once: true });
-      w.focus();
-      w.print();
-      setTimeout(cleanup, 60_000); // some browsers never fire afterprint
-    };
-    frame.srcdoc = html;
-    document.body.appendChild(frame);
-  });
-}
-
 /* ---------- storage management ---------- */
 const imageBytes = (uri: string | null) => (uri?.startsWith('data:') ? Math.round((uri.length - uri.indexOf(',') - 1) * 0.75) : 0);
 
@@ -111,4 +95,4 @@ export async function clearCache() {
   for (const k of await caches.keys()) await caches.delete(k);
 }
 
-export const fmtBytes = (b: number) => (b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`);
+export const fmtBytes = (b: number) => (b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : b < 1073741824 ? `${(b / 1048576).toFixed(1)} MB` : `${(b / 1073741824).toFixed(1)} GB`);

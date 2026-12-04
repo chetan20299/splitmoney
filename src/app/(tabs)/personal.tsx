@@ -8,7 +8,8 @@ import { useData } from '../../state/useData';
 import { useSettings, fmtDate } from '../../state/settings';
 import { listLoans, personalTotals, LoanSummary } from '../../db/repo';
 import { formatMoney } from '../../core/money';
-import { exportPdf, loansReportBlocks } from '../../services/pdf';
+import { loansReportBlocks } from '../../services/pdf';
+import { openPdf as exportPdf } from '../../ui/pdfSheet';
 
 export default function PersonalScreen() {
   const c = useTheme();
