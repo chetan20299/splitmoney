@@ -24,20 +24,29 @@ function period(kind: string): { from?: string; to?: string } {
   return {};
 }
 
+type F = HistoryFilter & { period?: string; minS?: string; maxS?: string };
+const toFilter = (f: F, q: string): HistoryFilter => {
+  const p = f.period && f.period !== 'custom' ? period(f.period) : { from: f.from, to: f.to };
+  return { ...f, ...p, q, min: f.minS ? parseAmount(f.minS) ?? undefined : undefined, max: f.maxS ? parseAmount(f.maxS) ?? undefined : undefined };
+};
+
 export default function TransactionsScreen() {
   const c = useTheme();
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState<HistoryFilter & { period?: string; minS?: string; maxS?: string }>({});
+  const [f, setF] = useState<F>({});
+  // The sheet edits a draft; the list only changes on "Show results" (no re-query behind the sheet on every tap).
+  const [d, setD] = useState<F>({});
   const [pages, setPages] = useState(1);
-  const filter: HistoryFilter = useMemo(() => {
-    const p = f.period && f.period !== 'custom' ? period(f.period) : { from: f.from, to: f.to };
-    return { ...f, ...p, q, min: f.minS ? parseAmount(f.minS) ?? undefined : undefined, max: f.maxS ? parseAmount(f.maxS) ?? undefined : undefined };
-  }, [f, q]);
+  const filter = useMemo(() => toFilter(f, q), [f, q]);
+  const draftCount = useMemo(() => (open ? listHistory(toFilter(d, q), 100000, 0).length : 0), [open, d, q]);
   const { data, error, reload } = useData(() => listHistory(filter, PAGE * pages, 0), [filter, pages]);
   const opts = useData(() => ({ groups: listGroups(false).concat(listGroups(true)), people: listPeople() })).data;
   const active = ['source', 'status', 'period', 'direction', 'groupId', 'personId', 'minS', 'maxS'].filter((k) => (f as any)[k]).length + (f.types?.length ? 1 : 0);
-  const set = (patch: Partial<typeof f>) => { setPages(1); setF({ ...f, ...patch }); };
+  const set = (patch: Partial<F>) => { setPages(1); setF({ ...f, ...patch }); };
+  const draft = (patch: Partial<F>) => setD({ ...d, ...patch });
+  const openSheet = () => { setD(f); setOpen(true); };
+  const apply = () => { setPages(1); setF(d); setOpen(false); };
 
   // Month headers for a readable timeline.
   const rows = useMemo(() => {
@@ -49,7 +58,7 @@ export default function TransactionsScreen() {
 
   return (
     <Screen title="Transactions" back={false} large scroll={false}
-      right={<View><IconButton icon={<SlidersHorizontal size={20} color={active ? '#fff' : c.text} />} tint={active ? c.primary : undefined} onPress={() => setOpen(true)} label="Filters" />
+      right={<View><IconButton icon={<SlidersHorizontal size={20} color={active ? '#fff' : c.text} />} tint={active ? c.primary : undefined} onPress={openSheet} label="Filters" />
         {active > 0 && <View style={{ position: 'absolute', top: -4, right: -4, backgroundColor: c.orange, borderRadius: 9, minWidth: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>{active}</Text></View>}</View>}>
       <View style={{ paddingHorizontal: space.lg, gap: space.sm }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: c.card, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, paddingHorizontal: 12 }}>
@@ -78,43 +87,42 @@ export default function TransactionsScreen() {
           onEndReached={() => { if ((data?.length ?? 0) >= PAGE * pages) setPages(pages + 1); }}
           initialNumToRender={15}
           windowSize={7}
-          removeClippedSubviews
           ListEmptyComponent={<Empty art="list" title={active || q ? 'No matches' : 'No transactions yet'} body={active || q ? 'Try changing the filters or search.' : 'Expenses, settlements and personal loans will appear here.'} cta={active || q ? 'Clear filters' : undefined} onCta={() => { setF({}); setQ(''); }} />}
         />
       )}
 
-      <Sheet visible={open} onClose={() => setOpen(false)} title="Filter transactions">
+      <Sheet visible={open} onClose={() => setOpen(false)} title="Filter transactions"
+        footer={<Row><Button variant="secondary" title="Reset" onPress={() => setD({})} style={{ flex: 1 }} /><Button title={draftCount ? `Show ${draftCount} result${draftCount > 1 ? 's' : ''}` : 'No matches'} onPress={apply} style={{ flex: 1.4 }} /></Row>}>
         <Section title="Period">
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {[['', 'Any time'], ['month', 'This month'], ['last', 'Last month'], ['year', 'This year'], ['custom', 'Custom']].map(([v, l]) => <Chip key={v} label={l} selected={(f.period ?? '') === v} onPress={() => set({ period: v || undefined })} />)}
+            {[['', 'Any time'], ['month', 'This month'], ['last', 'Last month'], ['year', 'This year'], ['custom', 'Custom']].map(([v, l]) => <Chip key={v} label={l} selected={(d.period ?? '') === v} onPress={() => draft({ period: v || undefined })} />)}
           </View>
-          {f.period === 'custom' && <Row><View style={{ flex: 1 }}><DateField label="From" value={f.from ?? null} optional onChange={(v) => set({ from: v ?? undefined })} /></View><View style={{ flex: 1 }}><DateField label="To" value={f.to ?? null} optional onChange={(v) => set({ to: v ?? undefined })} /></View></Row>}
+          {d.period === 'custom' && <Row><View style={{ flex: 1 }}><DateField label="From" value={d.from ?? null} optional onChange={(v) => draft({ from: v ?? undefined })} /></View><View style={{ flex: 1 }}><DateField label="To" value={d.to ?? null} optional onChange={(v) => draft({ to: v ?? undefined })} /></View></Row>}
         </Section>
         <Section title="Type">
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {TYPES.map((t) => <Chip key={t.v} label={t.l} selected={!!f.types?.includes(t.v)} onPress={() => set({ types: f.types?.includes(t.v) ? f.types.filter((x) => x !== t.v) : [...(f.types ?? []), t.v] })} />)}
+            {TYPES.map((t) => <Chip key={t.v} label={t.l} selected={!!d.types?.includes(t.v)} onPress={() => draft({ types: d.types?.includes(t.v) ? d.types.filter((x) => x !== t.v) : [...(d.types ?? []), t.v] })} />)}
           </View>
         </Section>
         <Section title="Status">
-          <Segmented value={f.status ?? 'all'} onChange={(v) => set({ status: v === 'all' ? undefined : (v as any) })} options={[{ value: 'all', label: 'All' }, { value: 'pending', label: 'Pending' }, { value: 'settled', label: 'Settled' }]} />
+          <Segmented value={d.status ?? 'all'} onChange={(v) => draft({ status: v === 'all' ? undefined : (v as any) })} options={[{ value: 'all', label: 'All' }, { value: 'pending', label: 'Pending' }, { value: 'settled', label: 'Settled' }]} />
         </Section>
         <Section title="Personal ledger">
-          <Segmented value={f.direction ?? 'all'} onChange={(v) => set({ direction: v === 'all' ? undefined : (v as any) })} options={[{ value: 'all', label: 'All' }, { value: 'out', label: 'Lending' }, { value: 'in', label: 'Borrowing' }]} />
+          <Segmented value={d.direction ?? 'all'} onChange={(v) => draft({ direction: v === 'all' ? undefined : (v as any) })} options={[{ value: 'all', label: 'All' }, { value: 'out', label: 'Lending' }, { value: 'in', label: 'Borrowing' }]} />
         </Section>
         {!!opts?.groups.length && (
           <Section title="Group">
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{opts.groups.map((g) => <Chip key={g.id} label={g.name} color={g.color} selected={f.groupId === g.id} onPress={() => set({ groupId: f.groupId === g.id ? undefined : g.id })} />)}</View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{opts.groups.map((g) => <Chip key={g.id} label={g.name} color={g.color} selected={d.groupId === g.id} onPress={() => draft({ groupId: d.groupId === g.id ? undefined : g.id })} />)}</View>
           </Section>
         )}
         {!!opts?.people.length && (
           <Section title="Person">
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{opts.people.map((p) => <Chip key={p.id} label={p.is_self ? 'You' : p.name} selected={f.personId === p.id} onPress={() => set({ personId: f.personId === p.id ? undefined : p.id })} />)}</View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{opts.people.map((p) => <Chip key={p.id} label={p.is_self ? 'You' : p.name} selected={d.personId === p.id} onPress={() => draft({ personId: d.personId === p.id ? undefined : p.id })} />)}</View>
           </Section>
         )}
         <Section title="Amount">
-          <Row><View style={{ flex: 1 }}><Field label="Min" keyboardType="decimal-pad" value={f.minS ?? ''} onChangeText={(t) => set({ minS: t })} /></View><View style={{ flex: 1 }}><Field label="Max" keyboardType="decimal-pad" value={f.maxS ?? ''} onChangeText={(t) => set({ maxS: t })} /></View></Row>
+          <Row><View style={{ flex: 1 }}><Field label="Min" keyboardType="decimal-pad" value={d.minS ?? ''} onChangeText={(t) => draft({ minS: t })} /></View><View style={{ flex: 1 }}><Field label="Max" keyboardType="decimal-pad" value={d.maxS ?? ''} onChangeText={(t) => draft({ maxS: t })} /></View></Row>
         </Section>
-        <Row><Button variant="secondary" title="Reset" onPress={() => { setF({}); setPages(1); }} style={{ flex: 1 }} /><Button title="Show results" onPress={() => setOpen(false)} style={{ flex: 1 }} /></Row>
       </Sheet>
     </Screen>
   );

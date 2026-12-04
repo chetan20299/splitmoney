@@ -20,7 +20,11 @@ const loadAssets = () => (assets ??= Promise.all([
 ]).then(([regular, bold, logo]) => ({ regular, bold, logo })).catch((e) => { assets = null; throw e; }));
 
 /** Start loading jsPDF + fonts in the background (call when a screen with a PDF button opens). */
-export const warmPdf = () => { import('jspdf').catch(() => {}); import('jspdf-autotable').catch(() => {}); loadAssets().catch(() => {}); };
+export const warmPdf = () => {
+  import('jspdf').catch(() => {}); import('jspdf-autotable').catch(() => {}); loadAssets().catch(() => {});
+  // Fetch the page viewer once in the background (the service worker keeps it), so the first preview is instant. Skipped on data saver.
+  if (!(navigator as any).connection?.saveData) ['/pdfjs/pdf.min.mjs', '/pdfjs/pdf.worker.min.mjs'].forEach((u) => fetch(u).catch(() => {}));
+};
 
 export async function buildPdf(title: string, subtitle: string, blocks: Block[], generated: string): Promise<{ blob: Blob; pages: number }> {
   const [{ jsPDF }, { autoTable }, a] = await Promise.all([import('jspdf'), import('jspdf-autotable'), loadAssets()]).catch(() => {

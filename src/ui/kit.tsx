@@ -9,7 +9,7 @@ import Svg, { Circle, Rect } from 'react-native-svg';
 import { Logo } from './logo';
 import {
   ChevronLeft, Check, Users, Plane, Home, Briefcase, Building2, ShoppingBag, User, Sparkles, Utensils, Car, Heart, PartyPopper, GraduationCap, Calendar,
-  ArrowDownLeft, ArrowUpRight, Handshake, RotateCcw, SlidersHorizontal, Receipt, Ban, ChevronRight,
+  ArrowDownLeft, ArrowUpRight, Handshake, RotateCcw, SlidersHorizontal, Receipt, Ban, ChevronRight, X,
 } from './icons';
 import { useTheme, type, space, radius, shadow } from './theme';
 import { formatMoney, parseAmount, toInput, CURRENCIES } from '../core/money';
@@ -131,6 +131,7 @@ export function Screen({ title, subtitle, back = true, right, children, footer, 
   title?: string; subtitle?: string; back?: boolean; right?: ReactNode; children: ReactNode; footer?: ReactNode; scroll?: boolean; large?: boolean; pad?: boolean;
 }) {
   const c = useTheme();
+  const insets = useSafeAreaInsets();
   const body = scroll ? (
     <ScrollView contentContainerStyle={{ padding: pad ? space.lg : 0, paddingBottom: footer ? 24 : 110, gap: space.lg }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
       {children}
@@ -139,7 +140,8 @@ export function Screen({ title, subtitle, back = true, right, children, footer, 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }} edges={['top', 'left', 'right']}>
       {(title || back) && (
-        <View style={[st.header, large && { paddingTop: space.sm }]}>
+        // Solid bar with extra room under the iPhone status bar/notch, so the system's edge blur only ever covers plain background.
+        <View style={[st.header, { backgroundColor: c.bg, paddingTop: space.md + (insets.top ? space.sm : 0), borderBottomWidth: StyleSheet.hairlineWidth, borderColor: large ? 'transparent' : c.border }]}>
           {back && (
             <Pressable onPress={goBack} hitSlop={12} accessibilityRole="button" accessibilityLabel="Go back"
               style={[st.iconBtn, { backgroundColor: c.card, borderColor: c.border }]}>
@@ -504,18 +506,22 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
 }
 
 /* ---------------- sheet ---------------- */
-export function Sheet({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title: string; children: ReactNode }) {
+/** Bottom sheet. Never taller than the screen: the body scrolls and `footer` (actions) stays pinned and reachable. */
+export function Sheet({ visible, onClose, title, children, footer }: { visible: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
   const c = useTheme();
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <Pressable style={{ flex: 1, backgroundColor: 'rgba(2,6,23,0.45)' }} onPress={onClose} accessibilityLabel="Close" />
-      <View>
-        <View style={{ backgroundColor: c.bg, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, paddingBottom: insets.bottom + space.lg, maxHeight: '88%' }}>
-          <View style={{ alignItems: 'center', paddingTop: 10 }}><View style={{ width: 40, height: 5, borderRadius: 3, backgroundColor: c.border }} /></View>
-          <Text style={[type.heading, { color: c.text, paddingHorizontal: space.xl, paddingTop: space.md }]}>{title}</Text>
-          <ScrollView contentContainerStyle={{ padding: space.xl, gap: space.lg }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+      <Pressable style={{ flex: 1, minHeight: insets.top + 24, backgroundColor: 'rgba(2,6,23,0.45)' }} onPress={onClose} accessibilityLabel="Close" />
+      <View style={{ backgroundColor: c.bg, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, paddingBottom: insets.bottom + (footer ? 0 : space.lg), maxHeight: Math.round(height * 0.88) - insets.top }}>
+        <View style={{ alignItems: 'center', paddingTop: 10 }}><View style={{ width: 40, height: 5, borderRadius: 3, backgroundColor: c.border }} /></View>
+        <View style={[st.row, { paddingLeft: space.xl, paddingRight: space.md, paddingTop: space.xs, gap: space.sm }]}>
+          <Text style={[type.heading, { color: c.text, flex: 1 }]} numberOfLines={1}>{title}</Text>
+          <IconButton icon={<X size={20} color={c.sub} />} onPress={onClose} label="Close sheet" />
         </View>
+        <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ padding: space.xl, paddingTop: space.md, gap: space.lg }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+        {footer && <View style={{ paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.lg, borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border }}>{footer}</View>}
       </View>
     </Modal>
   );

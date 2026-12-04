@@ -15,7 +15,7 @@ import { fmtDate } from '../state/settings';
 
 type S = {
   open: boolean; title: string; status: 'working' | 'ready' | 'error';
-  file: File | null; pages: number; run: number; note: string;
+  file: File | null; pages: number; run: number; note: string; retry?: () => void;
 };
 const usePdf = create<S>(() => ({ open: false, title: '', status: 'working', file: null, pages: 0, run: 0, note: '' }));
 
@@ -24,7 +24,7 @@ export type Report = { title: string; subtitle: string; blocks: Block[] };
 /** Show the report immediately and build its PDF in the background. Resolves once the file is ready. */
 export async function openPdf(r: Report, meta: { scope: string; groupId: string | null }) {
   const run = usePdf.getState().run + 1;
-  usePdf.setState({ open: true, title: r.title, status: 'working', file: null, pages: 0, run, note: '' });
+  usePdf.setState({ open: true, title: r.title, status: 'working', file: null, pages: 0, run, note: '', retry: () => { openPdf(r, meta).catch(() => {}); } });
   loadPdfjs().catch(() => {}); // page viewer loads while the file is being built
   await new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0))); // let the sheet paint first
   try {
@@ -74,13 +74,13 @@ export function PdfHost() {
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={[type.bodyStrong, { color: c.text }]}>{ready ? 'PDF ready' : s.status === 'error' ? 'Could not create the PDF' : 'Creating your PDF…'}</Text>
             <Text style={[type.caption, { color: c.sub }]} numberOfLines={2}>
-              {ready && s.note ? s.note : ready ? `${s.pages} page${s.pages > 1 ? 's' : ''} · ${fmtBytes(s.file!.size)} · share it or save it below` : s.status === 'error' ? 'Close and try again' : 'A4 pages appear below in a moment'}
+              {ready && s.note ? s.note : ready ? `${s.pages} page${s.pages > 1 ? 's' : ''} · ${fmtBytes(s.file!.size)} · share it or save it below` : s.status === 'error' ? 'Check the message above, then try again' : 'A4 pages appear below in a moment'}
             </Text>
           </View>
         </View>
 
         {/* The actual PDF, page by page at A4 proportions (what Share / Download sends). */}
-        <PdfPages file={s.file} zoom={zoom} />
+        {s.status === 'error' ? <View style={{ flex: 1, alignItems: 'center', paddingTop: space.xl }}><Button title="Try again" onPress={s.retry!} /></View> : <PdfPages file={s.file} zoom={zoom} />}
 
         <View style={{ flexDirection: 'row', gap: space.sm, padding: space.lg, borderTopWidth: 1, borderColor: c.border }}>
           <Button title="Download" variant="secondary" icon={<Download size={18} color={c.dark ? '#BFDBFE' : c.primary} />} onPress={download} loading={!ready && s.status === 'working'} disabled={!ready} style={{ flex: 1 }} />
