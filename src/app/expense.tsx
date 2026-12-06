@@ -3,14 +3,13 @@ import { View, Text, Pressable, TextInput, ScrollView } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Check, Minus, Plus, UserPlus } from '../ui/icons';
 import { useTheme, type, space, radius } from '../ui/theme';
-import { Screen, Card, Section, Chip, AmountInput, Field, DateField, Segmented, Avatar, Row, Button, act, GroupIcon, Empty, T, goBack, Toggle, Divider } from '../ui/kit';
+import { Screen, Card, Section, Chip, AmountInput, Field, DateField, Segmented, Avatar, Row, Button, act, GroupIcon, Empty, T, goBack, Toggle, Divider, MethodChips } from '../ui/kit';
 import * as R from '../db/repo';
 import { computeSplit, buildShares, billPart, SplitMode, Alloc } from '../core/split';
 import { formatMoney, parseAmount, toInput, sum } from '../core/money';
 import { newId, today } from '../core/id';
 import { useSettings } from '../state/settings';
 
-const METHODS = ['Cash', 'UPI', 'Card', 'Bank', 'Other'];
 const MODE_HINT: Record<SplitMode, string> = { equal: 'Everyone pays the same', exact: 'Enter each amount', percent: 'Enter each %', shares: 'e.g. 2 shares vs 1 share' };
 
 function Step({ n, title, children, right }: { n: number; title: string; children: React.ReactNode; right?: React.ReactNode }) {
@@ -43,12 +42,17 @@ export default function ExpenseScreen() {
   const group = groupId ? R.getGroup(groupId) : undefined;
   const members = useMemo(() => (groupId ? R.groupMembers(groupId) : []), [groupId]);
   const categories = R.CATEGORIES;
+  const customs = useMemo(() => R.customCategories(), []);
 
   const [amount, setAmount] = useState<number | null>(editing?.amount ?? null);
   const [description, setDescription] = useState(editing?.description ?? '');
   const [category, setCategory] = useState(editing?.category ?? 'food');
   const [date, setDate] = useState(editing?.date ?? today());
-  const [method, setMethod] = useState<string | null>(editing?.payment_method ?? null);
+  const [method, setMethod] = useState<string | null>(editing ? editing.payment_method : useSettings.getState().lastMethod);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customText, setCustomText] = useState('');
+  const catOptions = [...categories.map((k) => ({ id: k.id, name: k.name })), ...customs.concat(category && !R.isCategory(category) && !customs.includes(category) ? [category] : []).map((x) => ({ id: x, name: x }))];
+  const addCustom = () => { const v = R.cleanCategory(customText); if (v) { setCategory(v); setCustomOpen(false); setCustomText(''); } };
   const [notes, setNotes] = useState(editing?.notes ?? '');
   const initPayers = editShares.filter((s) => s.paid > 0);
   const [multiPay, setMultiPay] = useState(initPayers.length > 1);
@@ -116,7 +120,7 @@ export default function ExpenseScreen() {
     setSaving(true);
     const inputFor = (id: string) => (mode === 'equal' ? null : mode === 'shares' ? Number(inputs[id] || 1) : parseAmount(inputs[id] ?? '') ?? 0);
     const shares = buildShares(calc.payers, calc.allocs).map((s) => ({ ...s, input: parts.includes(s.personId) ? inputFor(s.personId) : null }));
-    const desc = description.trim() || (kind === 'refund' ? 'Refund' : categories.find((x) => x.id === category)?.name ?? 'Expense');
+    const desc = description.trim() || (kind === 'refund' ? 'Refund' : R.categoryName(category) || 'Expense');
     // Keep the whole-bill maths with the expense so anyone can see how the group's part was worked out.
     const billNote = bill ? `Whole bill ${formatMoney(amount!, currency)} for ${heads} people (${formatMoney(bill.perHead, currency)} each). This group's part: ${ourHeads} of ${heads}. The other ${heads - ourHeads} paid ${formatMoney(bill.others, currency)} outside the group.` : '';
     const r = act(() => R.saveTxn({ id: txnId, groupId, kind, description: desc,
@@ -124,6 +128,7 @@ export default function ExpenseScreen() {
     setSaving(false);
     if (!r) return;
     useSettings.getState().set('lastGroupId', groupId);
+    if (method) useSettings.getState().set('lastMethod', method);
     if (bill && lendRest && iPaidAll && kind === 'expense') router.replace({ pathname: '/loan/edit', params: { type: 'lend', amount: String(bill.others), description: `${desc} — share of the bill` } });
     else goBack();
   };
@@ -179,9 +184,18 @@ export default function ExpenseScreen() {
             </View>
           )}
           <Field label="What was it for?" placeholder={kind === 'refund' ? 'e.g. Hotel deposit returned' : 'e.g. Dinner at Marina'} value={description} onChangeText={setDescription} maxLength={120} />
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingTop: space.md }}>
-            {categories.map((k) => <Chip key={k.id} label={k.name} selected={category === k.id} onPress={() => setCategory(k.id)} />)}
-          </ScrollView>
+          <Text style={[type.caption, { color: c.sub, fontWeight: '600', marginTop: space.md, marginBottom: space.sm }]}>Category</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {catOptions.map((k) => <Chip key={k.id} label={k.name} selected={category === k.id} onPress={() => setCategory(k.id)} />)}
+            <Chip label="+ Custom" selected={customOpen} onPress={() => setCustomOpen(!customOpen)} />
+          </View>
+          {customOpen && (
+            <Row style={{ marginTop: space.sm, alignItems: 'flex-end' }}>
+              <View style={{ flex: 1 }}><Field label="Custom category" placeholder="e.g. Pets, Gifts, Education" value={customText} onChangeText={setCustomText} onSubmitEditing={addCustom} maxLength={30} autoFocus /></View>
+              <Button small title="Add" onPress={addCustom} disabled={!customText.trim()} />
+            </Row>
+          )}
+          <View style={{ marginTop: space.md }}><MethodChips value={method} onChange={setMethod} label={kind === 'refund' ? 'Received as' : 'Paid with'} /></View>
         </Card>
       </Step>
 
@@ -262,7 +276,6 @@ export default function ExpenseScreen() {
 
       <Section title="More (optional)">
         <DateField label="Date" value={date} onChange={(d) => d && setDate(d)} />
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{METHODS.map((m) => <Chip key={m} label={m} selected={method === m} onPress={() => setMethod(method === m ? null : m)} />)}</View>
         <Field label="Notes" placeholder="Anything to remember" value={notes ?? ''} onChangeText={setNotes} multiline maxLength={2000} />
       </Section>
     </Screen>

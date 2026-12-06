@@ -16,8 +16,9 @@ import { formatMoney, parseAmount, toInput, CURRENCIES } from '../core/money';
 import { fmtDate, useSettings } from '../state/settings';
 import { create } from 'zustand';
 import { toYmd } from '../core/id';
-import { UserError } from '../db/repo';
+import { UserError, PAYMENT_METHODS } from '../db/repo';
 import { ImportError } from '../core/exchange';
+import { isIOS } from '../services/files';
 
 /* ---------------- icons ---------------- */
 export const GROUP_ICONS: Record<string, any> = {
@@ -127,6 +128,8 @@ export function DialogHost() {
 }
 
 /* ---------------- layout ---------------- */
+/** Top padding for fixed headers: extra room under an iPhone status bar/notch (and always on iOS, where Safari blurs the top edge). */
+export const headerTop = (insetTop: number) => space.md + (insetTop || isIOS ? space.sm : 0);
 export function Screen({ title, subtitle, back = true, right, children, footer, scroll = true, large = false, pad = true }: {
   title?: string; subtitle?: string; back?: boolean; right?: ReactNode; children: ReactNode; footer?: ReactNode; scroll?: boolean; large?: boolean; pad?: boolean;
 }) {
@@ -141,7 +144,7 @@ export function Screen({ title, subtitle, back = true, right, children, footer, 
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }} edges={['top', 'left', 'right']}>
       {(title || back) && (
         // Solid bar with extra room under the iPhone status bar/notch, so the system's edge blur only ever covers plain background.
-        <View style={[st.header, { backgroundColor: c.bg, paddingTop: space.md + (insets.top ? space.sm : 0), borderBottomWidth: StyleSheet.hairlineWidth, borderColor: large ? 'transparent' : c.border }]}>
+        <View style={[st.header, { backgroundColor: c.bg, paddingTop: headerTop(insets.top), borderBottomWidth: StyleSheet.hairlineWidth, borderColor: large ? 'transparent' : c.border }]}>
           {back && (
             <Pressable onPress={goBack} hitSlop={12} accessibilityRole="button" accessibilityLabel="Go back"
               style={[st.iconBtn, { backgroundColor: c.card, borderColor: c.border }]}>
@@ -331,6 +334,20 @@ export function Chip({ label, selected, onPress, icon, color }: { label: string;
       {icon}
       <Text style={[type.caption, { color: selected ? '#fff' : c.text, fontWeight: '600' }]} numberOfLines={1}>{label}</Text>
     </Pressable>
+  );
+}
+
+/** "Paid with" picker: Cash, UPI, Card, Online… Tap again to clear. Shows an older/imported value too. */
+export function MethodChips({ value, onChange, label = 'Paid with' }: { value: string | null; onChange: (v: string | null) => void; label?: string }) {
+  const c = useTheme();
+  const opts = value && !PAYMENT_METHODS.includes(value) ? [...PAYMENT_METHODS, value] : PAYMENT_METHODS;
+  return (
+    <View style={{ gap: space.sm }}>
+      <Text style={[type.caption, { color: c.sub, fontWeight: '600' }]}>{label}</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }} accessibilityRole="radiogroup" accessibilityLabel={label}>
+        {opts.map((m) => <Chip key={m} label={m} selected={value === m} onPress={() => onChange(value === m ? null : m)} />)}
+      </View>
+    </View>
   );
 }
 

@@ -3,7 +3,7 @@ import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { UserPlus } from '../../ui/icons';
 import { useTheme, type as ty, space } from '../../ui/theme';
-import { Screen, Card, AmountInput, Field, DateField, Chip, Button, Avatar, Row, Segmented, act, Section, T, goBack } from '../../ui/kit';
+import { Screen, Card, AmountInput, Field, DateField, Chip, Button, Avatar, Row, Segmented, act, Section, T, goBack, MethodChips } from '../../ui/kit';
 import * as R from '../../db/repo';
 import { newId, today } from '../../core/id';
 import { useSettings } from '../../state/settings';
@@ -16,7 +16,6 @@ const TYPES: { v: R.LoanType; l: string; d: 'out' | 'in'; hint: string }[] = [
   { v: 'credit', l: 'Credit', d: 'in', hint: 'Money credited to you by them' },
   { v: 'custom', l: 'Custom', d: 'out', hint: 'Name your own type' },
 ];
-const METHODS = ['Cash', 'UPI', 'Card', 'Bank', 'Other'];
 
 export default function LoanEdit() {
   const c = useTheme();
@@ -84,7 +83,7 @@ export default function LoanEdit() {
         <View style={{ flex: 1 }}><DateField label="Date" value={date} onChange={(d) => d && setDate(d)} /></View>
         <View style={{ flex: 1 }}><DateField label="Due date" value={due} onChange={setDue} optional /></View>
       </Row>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{METHODS.map((m) => <Chip key={m} label={m} selected={method === m} onPress={() => setMethod(method === m ? null : m)} />)}</View>
+      <MethodChips value={method} onChange={setMethod} label={direction === 'out' ? 'Given via' : 'Received via'} />
       <Field label="Notes" value={notes ?? ''} onChangeText={setNotes} multiline maxLength={2000} />
     </Screen>
   );

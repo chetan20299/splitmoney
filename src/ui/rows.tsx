@@ -5,7 +5,7 @@ import { useTheme, type, space, radius } from './theme';
 import { Badge, Card, GroupIcon, TxnIcon, AvatarStack, Row, tap, Signed } from './kit';
 import { formatMoney } from '../core/money';
 import { fmtDate, useSettings } from '../state/settings';
-import { HistoryRow, GroupSummary, loanOfPayment } from '../db/repo';
+import { HistoryRow, GroupSummary, loanOfPayment, categoryName } from '../db/repo';
 
 const KIND: Record<string, string> = {
   expense: 'Expense', settlement: 'Settlement', refund: 'Refund', adjustment: 'Adjustment', lend: 'Lent', borrow: 'Borrowed', credit: 'Credit', debit: 'Debit',
@@ -27,7 +27,7 @@ export function TxnRow({ r }: { r: HistoryRow }) {
       <TxnIcon type={r.type} status={r.status} myNet={r.my_net} color={r.color} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text style={[type.bodyStrong, { color: c.text }, r.status === 'cancelled' && { textDecorationLine: 'line-through', color: c.sub }]} numberOfLines={1}>{r.description}</Text>
-        <Text style={[type.caption, { color: c.sub }]} numberOfLines={1}>{r.ctx} · {fmtDate(r.date)} · {KIND[r.type] ?? r.type}</Text>
+        <Text style={[type.caption, { color: c.sub }]} numberOfLines={1}>{r.ctx} · {fmtDate(r.date)} · {r.type === 'expense' && r.category ? categoryName(r.category) : KIND[r.type] ?? r.type}{r.method ? ` · ${r.method}` : ''}</Text>
       </View>
       <View style={{ alignItems: 'flex-end', gap: 4, maxWidth: '42%' }}>
         <Text style={[type.amount, { color: amtColor }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{sign}{formatMoney(r.amount, cur)}</Text>

@@ -1,10 +1,10 @@
 import React from 'react';
 import { View, Text, ScrollView } from 'react-native';
 import { router } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SplitSquareHorizontal, UsersRound, UserPlus, ArrowUpRight, ArrowDownLeft, Settings as Gear, Download } from '../../ui/icons';
 import { useTheme, type, space } from '../../ui/theme';
-import { Hero, Stat, QuickAction, Section, Card, Empty, Logo, Row, IconButton, Money, Progress, Skeleton, ErrorState, GroupIcon, Signed } from '../../ui/kit';
+import { Hero, Stat, QuickAction, Section, Card, Empty, Logo, Row, IconButton, Money, Progress, Skeleton, ErrorState, GroupIcon, Signed, headerTop } from '../../ui/kit';
 import { TxnRow, GroupCard, ListCard } from '../../ui/rows';
 import { useData } from '../../state/useData';
 import { useSettings } from '../../state/settings';
@@ -15,6 +15,7 @@ const greet = () => { const h = new Date().getHours(); return h < 12 ? 'Good mor
 
 export default function HomeScreen() {
   const c = useTheme();
+  const insets = useSafeAreaInsets();
   const cur = useSettings((s) => s.currency);
   const { data: d, error, reload } = useData(() => ({ dash: dashboard(), recent: listHistory({}, 6, 0) }));
   const firstName = d?.dash.self?.name.split(' ')[0] ?? '';
@@ -22,8 +23,9 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }} edges={['top']}>
-      <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.xl, paddingBottom: 40 }}>
-        <Row gap={space.md}>
+      {/* Fixed, solid header outside the scroll view with extra room under the status bar/notch:
+          content never scrolls up under the iPhone status bar, so the system edge blur only covers plain background. */}
+      <Row gap={space.md} style={{ paddingHorizontal: space.lg, paddingTop: headerTop(insets.top), paddingBottom: space.md, backgroundColor: c.bg, zIndex: 1 }}>
           <Logo size={40} />
           <View style={{ flex: 1 }}>
             <Text style={[type.caption, { color: c.sub }]}>{greet()}</Text>
@@ -31,18 +33,21 @@ export default function HomeScreen() {
           </View>
           <IconButton icon={<Download size={20} color={c.text} />} onPress={() => router.push('/receive')} label="Receive data" />
           <IconButton icon={<Gear size={20} color={c.text} />} onPress={() => router.push('/settings')} label="Settings" />
-        </Row>
+      </Row>
+      <ScrollView contentContainerStyle={{ padding: space.lg, paddingTop: space.xs, gap: space.xl, paddingBottom: 40 }}>
 
         {error ? <ErrorState message={error} onRetry={reload} /> : !d ? <Skeleton h={170} /> : (
           <>
             <Hero>
-              <Text style={[type.micro, { color: 'rgba(255,255,255,0.75)' }]}>Net balance</Text>
-              <Money v={d.dash.receivable - d.dash.payable} currency={cur} size="display" color="#fff" signed />
+              {/* Groups only: personal lending has its own card below and is never mixed in here. */}
+              <Text style={[type.micro, { color: 'rgba(255,255,255,0.75)' }]}>Group balance</Text>
+              <Money v={d.dash.groupReceivable - d.dash.groupPayable} currency={cur} size="display" color="#fff" signed />
               <Row gap={space.lg}>
-                <Stat label="You will receive" v={d.dash.receivable} currency={cur} color="#6EE7B7" onDark signed />
+                <Stat label="You will receive" v={d.dash.groupReceivable} currency={cur} color="#6EE7B7" onDark signed />
                 <View style={{ width: 1, alignSelf: 'stretch', backgroundColor: 'rgba(255,255,255,0.2)' }} />
-                <Stat label="You owe" v={-d.dash.payable} currency={cur} color="#FCA5A5" onDark signed />
+                <Stat label="You owe" v={-d.dash.groupPayable} currency={cur} color="#FCA5A5" onDark signed />
               </Row>
+              <Text style={[type.caption, { color: 'rgba(255,255,255,0.8)' }]} numberOfLines={1}>Total group expenses <Text style={{ color: '#fff', fontWeight: '800' }}>{formatMoney(d.dash.totalExpenses, cur)}</Text> · {d.dash.groups.length} active group{d.dash.groups.length === 1 ? '' : 's'}</Text>
             </Hero>
 
             <Row gap={4} style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>

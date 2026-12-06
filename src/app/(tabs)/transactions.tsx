@@ -5,9 +5,9 @@ import { useTheme, type, space, radius } from '../../ui/theme';
 import { Screen, Chip, IconButton, Sheet, Empty, Section, DateField, Field, Button, Segmented, ErrorState, Row } from '../../ui/kit';
 import { TxnRow } from '../../ui/rows';
 import { useData } from '../../state/useData';
-import { HistoryFilter, listHistory, listGroups, listPeople } from '../../db/repo';
+import { HistoryFilter, listHistory, listGroups, listPeople, PAYMENT_METHODS, CATEGORIES, customCategories } from '../../db/repo';
 import { parseAmount } from '../../core/money';
-import { toYmd } from '../../core/id';
+import { periodRange as period } from '../../core/id';
 import { monthLabel } from '../../state/settings';
 
 const PAGE = 50;
@@ -15,14 +15,6 @@ const TYPES = [
   { v: 'expense', l: 'Expenses' }, { v: 'settlement', l: 'Settlements' }, { v: 'refund', l: 'Refunds' },
   { v: 'lend', l: 'Lent' }, { v: 'borrow', l: 'Borrowed' }, { v: 'credit', l: 'Credit' }, { v: 'debit', l: 'Debit' }, { v: 'advance', l: 'Advance' }, { v: 'repayment', l: 'Repayments' },
 ];
-
-function period(kind: string): { from?: string; to?: string } {
-  const d = new Date();
-  if (kind === 'month') return { from: toYmd(new Date(d.getFullYear(), d.getMonth(), 1)) };
-  if (kind === 'last') return { from: toYmd(new Date(d.getFullYear(), d.getMonth() - 1, 1)), to: toYmd(new Date(d.getFullYear(), d.getMonth(), 0)) };
-  if (kind === 'year') return { from: `${d.getFullYear()}-01-01` };
-  return {};
-}
 
 type F = HistoryFilter & { period?: string; minS?: string; maxS?: string };
 const toFilter = (f: F, q: string): HistoryFilter => {
@@ -41,8 +33,8 @@ export default function TransactionsScreen() {
   const filter = useMemo(() => toFilter(f, q), [f, q]);
   const draftCount = useMemo(() => (open ? listHistory(toFilter(d, q), 100000, 0).length : 0), [open, d, q]);
   const { data, error, reload } = useData(() => listHistory(filter, PAGE * pages, 0), [filter, pages]);
-  const opts = useData(() => ({ groups: listGroups(false).concat(listGroups(true)), people: listPeople() })).data;
-  const active = ['source', 'status', 'period', 'direction', 'groupId', 'personId', 'minS', 'maxS'].filter((k) => (f as any)[k]).length + (f.types?.length ? 1 : 0);
+  const opts = useData(() => ({ groups: listGroups(false).concat(listGroups(true)), people: listPeople(), cats: [...CATEGORIES.map((k) => ({ id: k.id, name: k.name })), ...customCategories().map((x) => ({ id: x, name: x }))] })).data;
+  const active = ['source', 'status', 'period', 'direction', 'groupId', 'personId', 'minS', 'maxS'].filter((k) => (f as any)[k]).length + (f.types?.length ? 1 : 0) + (f.methods?.length ? 1 : 0) + (f.categories?.length ? 1 : 0);
   const set = (patch: Partial<F>) => { setPages(1); setF({ ...f, ...patch }); };
   const draft = (patch: Partial<F>) => setD({ ...d, ...patch });
   const openSheet = () => { setD(f); setOpen(true); };
@@ -104,6 +96,18 @@ export default function TransactionsScreen() {
             {TYPES.map((t) => <Chip key={t.v} label={t.l} selected={!!d.types?.includes(t.v)} onPress={() => draft({ types: d.types?.includes(t.v) ? d.types.filter((x) => x !== t.v) : [...(d.types ?? []), t.v] })} />)}
           </View>
         </Section>
+        <Section title="Paid with">
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {PAYMENT_METHODS.map((m) => <Chip key={m} label={m} selected={!!d.methods?.includes(m)} onPress={() => draft({ methods: d.methods?.includes(m) ? d.methods.filter((x) => x !== m) : [...(d.methods ?? []), m] })} />)}
+          </View>
+        </Section>
+        {!!opts?.cats && (
+          <Section title="Category">
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {opts.cats.map((k) => <Chip key={k.id} label={k.name} selected={!!d.categories?.includes(k.id)} onPress={() => draft({ categories: d.categories?.includes(k.id) ? d.categories.filter((x) => x !== k.id) : [...(d.categories ?? []), k.id] })} />)}
+            </View>
+          </Section>
+        )}
         <Section title="Status">
           <Segmented value={d.status ?? 'all'} onChange={(v) => draft({ status: v === 'all' ? undefined : (v as any) })} options={[{ value: 'all', label: 'All' }, { value: 'pending', label: 'Pending' }, { value: 'settled', label: 'Settled' }]} />
         </Section>

@@ -3,7 +3,7 @@ import { View, Text } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Plus, Pencil, Trash2, Handshake } from '../../ui/icons';
 import { useTheme, type, space } from '../../ui/theme';
-import { Screen, Card, Avatar, Row, Badge, Button, Progress, Sheet, AmountInput, DateField, Field, Segmented, Chip, act, confirm, Empty, Divider, IconButton, T, goBack } from '../../ui/kit';
+import { Screen, Card, Avatar, Row, Badge, Button, Progress, Sheet, AmountInput, DateField, Field, Segmented, Chip, act, confirm, Empty, Divider, IconButton, T, goBack, MethodChips } from '../../ui/kit';
 import { ListCard } from '../../ui/rows';
 import { useData } from '../../state/useData';
 import * as R from '../../db/repo';
@@ -23,6 +23,7 @@ export default function LoanDetail() {
   const [date, setDate] = useState(today());
   const [kind, setKind] = useState<R.LoanPayment['kind']>('repayment');
   const [note, setNote] = useState('');
+  const [method, setMethod] = useState<string | null>(null);
   const [payId, setPayId] = useState(newId());
   if (data === null) return <Screen title="Record"><Empty title="Not found" body="This record was deleted." art="wallet" /></Screen>;
   if (!data) return <Screen title="Record"><View /></Screen>;
@@ -32,8 +33,8 @@ export default function LoanDetail() {
 
   const addPay = () => {
     if (!amt) return;
-    const ok = act(() => R.addLoanPayment({ id: payId, loanId: id, kind, amount: amt, date, note }), amt === l.outstanding ? 'Fully settled 🎉' : 'Repayment recorded');
-    if (ok) { setOpen(false); setAmt(null); setNote(''); setPayId(newId()); }
+    const ok = act(() => R.addLoanPayment({ id: payId, loanId: id, kind, amount: amt, date, note, paymentMethod: method }), amt === l.outstanding ? 'Fully settled 🎉' : 'Repayment recorded');
+    if (ok) { setOpen(false); setAmt(null); setNote(''); setMethod(null); setPayId(newId()); }
   };
 
   return (
@@ -73,7 +74,7 @@ export default function LoanDetail() {
                 <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: c.blueSoft, alignItems: 'center', justifyContent: 'center' }}><Handshake size={18} color={c.blue} /></View>
                 <View style={{ flex: 1 }}>
                   <Text style={[type.bodyStrong, { color: c.text }]}>{p.kind === 'repayment' ? 'Repayment' : p.kind === 'refund' ? 'Refund' : 'Adjustment'}</Text>
-                  <Text style={[type.caption, { color: c.sub }]} numberOfLines={1}>{fmtDate(p.date)}{p.note ? ` · ${p.note}` : ''}</Text>
+                  <Text style={[type.caption, { color: c.sub }]} numberOfLines={1}>{fmtDate(p.date)}{p.payment_method ? ` · ${p.payment_method}` : ''}{p.note ? ` · ${p.note}` : ''}</Text>
                 </View>
                 <Text style={[type.amount, { color: c.blue }]}>{m(p.amount)}</Text>
                 <IconButton icon={<Trash2 size={16} color={c.sub} />} label="Delete repayment" onPress={() => confirm('Delete repayment?', `${m(p.amount)} will be added back to the outstanding amount.`, 'Delete', () => act(() => R.deleteLoanPayment(p.id), 'Repayment deleted'))} />
@@ -92,6 +93,7 @@ export default function LoanDetail() {
         {amt != null && amt > l.outstanding && <T v="caption" color={c.red} center>That’s more than the {m(l.outstanding)} outstanding.</T>}
         <Segmented value={kind} onChange={setKind} options={[{ value: 'repayment', label: 'Repayment' }, { value: 'refund', label: 'Refund' }, { value: 'adjustment', label: 'Adjustment' }]} />
         <DateField label="Date" value={date} onChange={(d) => d && setDate(d)} />
+        <MethodChips value={method} onChange={setMethod} label={out ? 'Received via' : 'Paid via'} />
         <Field label="Note (optional)" value={note} onChangeText={setNote} maxLength={500} />
         <Button title="Save repayment" onPress={addPay} disabled={!amt || amt > l.outstanding} />
       </Sheet>

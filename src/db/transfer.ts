@@ -1,5 +1,5 @@
 import { all, get, put, tx } from './store';
-import { Group, Person, Txn, Loan, LoanPayment, getSelf, listPeople, getGroup, getTxn, groupTxns, isCategory, signed, addMember } from './repo';
+import { Group, Person, Txn, Loan, LoanPayment, getSelf, listPeople, getGroup, getTxn, groupTxns, cleanCategory, signed, addMember } from './repo';
 import { Package, Payload, makePackage, canonical, ImportError } from '../core/exchange';
 import { netEffect, TxnKind } from '../core/split';
 import { newId, nowIso } from '../core/id';
@@ -216,7 +216,7 @@ export function applyImport(plan: ImportPlan, dec: Decisions): ImportResult {
         const sourceId = localId === t.id ? t.source_id : t.id;
         put('transactions', {
           id: localId, group_id: target, kind: t.kind, description: t.description, notes: t.notes, amount: t.amount, split_mode: t.split_mode,
-          category: isCategory(t.category) ? t.category : 'other', payment_method: t.payment_method, date: t.date, status: t.status, source_id: sourceId,
+          category: cleanCategory(t.category) ?? 'other', payment_method: t.payment_method, date: t.date, status: t.status, source_id: sourceId,
           created_at: t.created_at, updated_at: t.updated_at, shr: shares.map((s) => ({ personId: mapP(s.person_id), paid: s.paid, owed: s.owed, input: s.input })),
         });
         res.txnsAdded++;

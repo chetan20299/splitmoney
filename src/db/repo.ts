@@ -16,12 +16,32 @@ export type LoanType = 'lend' | 'borrow' | 'credit' | 'debit' | 'advance' | 'cus
 export type LoanPayment = { id: string; loan_id: string; kind: 'repayment' | 'refund' | 'adjustment'; amount: number; date: string; note: string | null; payment_method: string | null; created_at: string };
 export type Attachment = { id: string; owner_type: 'transaction' | 'loan' | 'person'; owner_id: string; uri: string; created_at: string };
 
+// Ids are stored on transactions: never rename or remove one (old records still use them). Add new ones freely.
 export const CATEGORIES = [
-  { id: 'food', name: 'Food & Drinks', icon: 'utensils' }, { id: 'travel', name: 'Travel', icon: 'plane' }, { id: 'stay', name: 'Stay', icon: 'bed' },
-  { id: 'shopping', name: 'Shopping', icon: 'shopping-bag' }, { id: 'bills', name: 'Bills', icon: 'receipt' }, { id: 'fun', name: 'Entertainment', icon: 'ticket' },
-  { id: 'fuel', name: 'Fuel & Transport', icon: 'car' }, { id: 'other', name: 'Other', icon: 'tag' },
+  { id: 'food', name: 'Food' }, { id: 'drinks', name: 'Drinks' }, { id: 'groceries', name: 'Groceries' },
+  { id: 'fuel', name: 'Fuel & Transport' }, { id: 'travel', name: 'Travel' }, { id: 'stay', name: 'Stay' },
+  { id: 'rent', name: 'Rent' }, { id: 'bills', name: 'Bills & Utilities' }, { id: 'shopping', name: 'Shopping' },
+  { id: 'fun', name: 'Entertainment' }, { id: 'health', name: 'Health' }, { id: 'other', name: 'Other' },
 ];
 export const isCategory = (id: string | null | undefined) => !!id && CATEGORIES.some((c) => c.id === id);
+/** Built-in id, or a custom name (any other text) shown as-is. */
+export const categoryName = (id: string | null | undefined) => (id ? CATEGORIES.find((c) => c.id === id)?.name ?? id : '');
+/** Normalises a category: built-in id, a typed name matching a built-in one, or a custom name (max 30 chars). */
+export function cleanCategory(v: string | null | undefined): string | null {
+  const s = (v ?? '').trim().replace(/\s+/g, ' ');
+  if (!s) return null;
+  const k = CATEGORIES.find((c) => c.id === s || lc(c.name) === lc(s));
+  return k ? k.id : s.slice(0, 30);
+}
+/** Custom categories already used, most used first. */
+export function customCategories(): string[] {
+  const n = new Map<string, number>();
+  for (const t of all<Txn>('transactions')) if (t.category && !isCategory(t.category)) n.set(t.category, (n.get(t.category) ?? 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1]).map(([k]) => k);
+}
+
+/** How money moved. Stored as text, so older values ('Bank') and imported ones still show. */
+export const PAYMENT_METHODS = ['Cash', 'UPI', 'Card', 'Online', 'Bank', 'Wallet', 'Cheque', 'Other'];
 
 const nn = (s?: string | null) => (s && s.trim() ? s.trim() : null);
 const lc = (s: string) => s.toLowerCase();
@@ -229,7 +249,7 @@ export function saveTxn(t: TxnInput, opts: { isNew: boolean }): string {
   if (!isYmd(t.date)) throw new UserError('Invalid date');
   const err = validateShares(t.kind, t.amount, t.shares);
   if (err) throw new UserError(err);
-  if (t.category && !isCategory(t.category)) throw new UserError('Unknown category');
+  const category = cleanCategory(t.category);
   const g = getGroup(t.groupId);
   if (!g) throw new UserError('Group not found');
   const members = new Set(g.mem.map((m) => m.person_id));
@@ -240,7 +260,7 @@ export function saveTxn(t: TxnInput, opts: { isNew: boolean }): string {
   return tx(() => {
     const existing = getTxn(id);
     if (existing && opts.isNew) return id; // duplicate submit: already saved
-    const fields = { kind: t.kind, description, notes: nn(t.notes), amount: t.amount, split_mode: t.splitMode, category: t.category ?? null, payment_method: nn(t.paymentMethod), date: t.date, updated_at: ts, shr };
+    const fields = { kind: t.kind, description, notes: nn(t.notes), amount: t.amount, split_mode: t.splitMode, category, payment_method: nn(t.paymentMethod), date: t.date, updated_at: ts, shr };
     if (existing) {
       if (existing.group_id !== t.groupId) throw new UserError('A transaction cannot move between groups');
       audit('transaction', id, 'update', existing);
@@ -419,7 +439,7 @@ export function dashboard() {
   const self = getSelf();
   const groups = listGroups(false);
   const groupReceivable = sum(groups.filter((g) => g.my_balance > 0).map((g) => g.my_balance));
-  const groupPayable = -sum(groups.filter((g) => g.my_balance < 0).map((g) => g.my_balance));
+  const groupPayable = 0 - sum(groups.filter((g) => g.my_balance < 0).map((g) => g.my_balance)); // 0 - x: never -0
   const personal = personalTotals();
   const totalExpenses = sum(all<Txn>('transactions').filter((t) => t.status === 'active').map(spentOf));
   const people = count('people') - (self ? 1 : 0);
@@ -444,10 +464,12 @@ export type HistoryRow = {
   src: 'txn' | 'loan' | 'payment'; id: string; type: string; description: string; amount: number; date: string;
   status: 'settled' | 'pending' | 'cancelled' | 'overdue'; ctx: string; group_id: string | null; person_id: string | null;
   color: string | null; my_net: number; direction: string | null; currency: string | null;
+  category: string | null; method: string | null;
 };
 export type HistoryFilter = {
   groupId?: string; personId?: string; from?: string; to?: string; min?: number; max?: number;
   types?: string[]; status?: 'settled' | 'pending'; source?: 'group' | 'personal'; direction?: 'out' | 'in'; q?: string;
+  categories?: string[]; methods?: string[];
 };
 
 /** Every timeline row, newest first. Cached until the next write (or the day changes: overdue status). */
@@ -465,6 +487,7 @@ function historyRows() {
       status: t.status === 'cancelled' ? 'cancelled' : t.kind === 'settlement' ? 'settled' : pending ? 'pending' : 'settled',
       ctx: g.name, group_id: t.group_id, person_id: null, color: g.color,
       my_net: sum(t.shr.filter((s) => s.personId === self).map((s) => signed(t.kind, s))), direction: null, currency: g.currency,
+      category: t.kind === 'settlement' ? null : t.category, method: t.payment_method,
     });
   }
   const loans = new Map<string, Loan>();
@@ -477,6 +500,7 @@ function historyRows() {
       src: 'loan', id: l.id, type: l.type, description: l.description ?? (out ? 'Given to ' : 'Received from ') + p.name, amount: l.amount, date: l.date, created_at: l.created_at,
       status: l.amount <= (i.repaid.get(l.id) ?? 0) ? 'settled' : l.due_date && l.due_date < day ? 'overdue' : 'pending',
       ctx: p.name, group_id: null, person_id: l.person_id, color: null, my_net: out ? l.amount : -l.amount, direction: l.direction, currency: null,
+      category: null, method: l.payment_method,
     });
   }
   for (const lp of all<LoanPayment>('loan_payments')) {
@@ -486,6 +510,7 @@ function historyRows() {
     rows.push({
       src: 'payment', id: lp.id, type: lp.kind, description: (out ? 'Repayment from ' : 'Repayment to ') + p.name, amount: lp.amount, date: lp.date, created_at: lp.created_at,
       status: 'settled', ctx: p.name, group_id: null, person_id: l.person_id, color: null, my_net: out ? -lp.amount : lp.amount, direction: l.direction, currency: null,
+      category: null, method: lp.payment_method,
     });
   }
   const key = new Map(rows.map((r) => [r, r.date + r.created_at]));
@@ -498,6 +523,8 @@ function historyRows() {
 export function listHistory(f: HistoryFilter = {}, limit = 50, offset = 0): HistoryRow[] {
   const q = f.q?.trim() ? lc(f.q.trim()) : null;
   const types = f.types?.length ? new Set(f.types) : null;
+  const cats = f.categories?.length ? new Set(f.categories) : null;
+  const methods = f.methods?.length ? new Set(f.methods) : null;
   const ok = (r: HistoryRow) => {
     if (r.src === 'txn' ? f.source === 'personal' || f.direction : f.source === 'group' || f.groupId) return false;
     if (f.groupId && r.group_id !== f.groupId) return false;
@@ -507,6 +534,8 @@ export function listHistory(f: HistoryFilter = {}, limit = 50, offset = 0): Hist
     if (f.min != null && r.amount < f.min) return false;
     if (f.max != null && r.amount > f.max) return false;
     if (types && !types.has(r.type)) return false;
+    if (cats && !cats.has(r.category ?? '')) return false;
+    if (methods && !methods.has(r.method ?? '')) return false;
     if (f.status === 'settled' && r.status !== 'settled') return false;
     if (f.status === 'pending' && r.status !== 'pending' && r.status !== 'overdue') return false;
     if (f.direction && r.direction !== f.direction) return false;

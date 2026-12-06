@@ -178,3 +178,69 @@ test('group PDF shows signed +green / −red balances and two-shade rows', () =>
   expect(html).toContain('nth-child(even) td { background: #E3EBFB; }');
   expect(html).not.toContain('undefined');
 });
+
+describe('payment methods, categories, group filters', () => {
+  test('custom categories: built-in names map to ids, other text kept as a custom name', () => {
+    expect(R.cleanCategory('food')).toBe('food');
+    expect(R.cleanCategory('  drinks ')).toBe('drinks');
+    expect(R.cleanCategory('Bills & Utilities')).toBe('bills');
+    expect(R.cleanCategory('Pet   care')).toBe('Pet care');
+    expect(R.cleanCategory('')).toBeNull();
+    expect(R.cleanCategory('x'.repeat(50))).toHaveLength(30);
+    expect(R.categoryName('food')).toBe('Food');
+    expect(R.categoryName('Pet care')).toBe('Pet care');
+    const s = seed();
+    const id = expense(s.travel, s.me, 1000, [s.me, s.b], { category: 'Pet care', paymentMethod: 'Card' });
+    expect(R.getTxn(id)!.category).toBe('Pet care');
+    expect(R.customCategories()).toEqual(['Pet care']);
+  });
+
+  test('history filters by payment method and category; group PDF can be filtered', () => {
+    const { groupReportBlocks, reportHtml } = require('../src/services/pdf');
+    const s = seed();
+    expense(s.travel, s.me, 10000, [s.me, s.b], { category: 'food', paymentMethod: 'Cash', description: 'Lunch' });
+    expense(s.travel, s.b, 30000, [s.me, s.b], { category: 'drinks', paymentMethod: 'Card', description: 'Bar' });
+    expense(s.travel, s.me, 5000, [s.me, s.b], { category: 'Gifts', paymentMethod: 'UPI', description: 'Flowers' });
+    expect(R.listHistory({ groupId: s.travel, methods: ['Cash'] }).map((r) => r.description)).toEqual(['Lunch']);
+    expect(R.listHistory({ groupId: s.travel, categories: ['drinks', 'Gifts'] }).map((r) => r.description).sort()).toEqual(['Bar', 'Flowers']);
+    expect(R.listHistory({ groupId: s.travel })[0].method).toBeTruthy();
+
+    const full = groupReportBlocks(s.travel);
+    const fullHtml: string = reportHtml(full.title, full.subtitle, full.blocks);
+    expect(fullHtml).toContain('By payment method');
+    expect(fullHtml).toContain('Who paid how');
+    expect(fullHtml).toContain('>Card<');
+    expect(fullHtml).toContain('Gifts');
+
+    const f = groupReportBlocks(s.travel, { methods: ['Card'] }, 'Paid with Card');
+    const html: string = reportHtml(f.title, f.subtitle, f.blocks);
+    expect(f.subtitle).toContain('Filtered report · Paid with Card · 1 entry');
+    expect(html).toContain('Bar');
+    expect(html).not.toContain('Lunch');
+    expect(html).toContain('₹300'); // filtered total
+    expect(html).not.toContain('undefined');
+  });
+
+  test('home group totals never include personal lending', () => {
+    const s = seed();
+    expense(s.travel, s.me, 20000, [s.me, s.b]);
+    R.saveLoan({ personId: s.c, type: 'lend', amount: 50000, date: '2026-11-02', paymentMethod: 'UPI' }, { isNew: true });
+    const d = R.dashboard();
+    expect(d.groupReceivable).toBe(10000);
+    expect(d.groupPayable).toBe(0);
+    expect(d.personal.receivable).toBe(50000);
+    expect(R.listHistory({ methods: ['UPI'] })[0].src).toBe('loan');
+  });
+
+  test('loan report shows payment methods', () => {
+    const { loansReportBlocks, reportHtml } = require('../src/services/pdf');
+    const s = seed();
+    const l = R.saveLoan({ personId: s.c, type: 'lend', amount: 50000, date: '2026-11-02', paymentMethod: 'Cash' }, { isNew: true });
+    R.addLoanPayment({ loanId: l, amount: 10000, date: '2026-11-03', paymentMethod: 'UPI' });
+    const r = loansReportBlocks('out', 'INR');
+    const html: string = reportHtml(r.title, r.subtitle, r.blocks);
+    expect(html).toContain('By payment method');
+    expect(html).toContain('>Cash<');
+    expect(html).toContain('>UPI<');
+  });
+});

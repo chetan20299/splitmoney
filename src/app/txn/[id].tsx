@@ -91,6 +91,8 @@ export default function TxnDetail() {
 
       <Card>
         <Row><T v="caption" color={c.sub} style={{ flex: 1 }}>Split method</T><T v="caption">{t.split_mode}</T></Row>
+        {t.kind !== 'settlement' && !!t.category && <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>Category</T><T v="caption">{R.categoryName(t.category)}</T></Row>}
+        <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>Paid with</T><T v="caption">{t.payment_method ?? 'Not set'}</T></Row>
         <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>Created</T><T v="caption">{fmtDateTime(t.created_at)}</T></Row>
         <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>Last modified</T><T v="caption">{fmtDateTime(t.updated_at)}</T></Row>
         {t.source_id && <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>Imported reference</T><T v="caption" lines={1}>{t.source_id.slice(0, 8)}</T></Row>}

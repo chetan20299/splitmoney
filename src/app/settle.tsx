@@ -3,12 +3,11 @@ import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { ArrowDown } from '../ui/icons';
 import { useTheme, type } from '../ui/theme';
-import { Screen, Card, AmountInput, DateField, Chip, Field, Button, Avatar, Row, act, T, PickerSheet, goBack } from '../ui/kit';
+import { Screen, Card, AmountInput, DateField, Chip, Field, Button, Avatar, Row, act, T, PickerSheet, goBack, MethodChips } from '../ui/kit';
 import * as R from '../db/repo';
 import { formatMoney } from '../core/money';
 import { newId, today } from '../core/id';
 
-const METHODS = ['Cash', 'UPI', 'Card', 'Bank', 'Other'];
 
 function Person({ name, label, onPress }: { name: string; label: string; onPress: () => void }) {
   const c = useTheme();
@@ -78,7 +77,7 @@ export default function Settle() {
         {amount != null && owes > 0 && amount > owes && <T v="caption" color={c.orange} center style={{ marginTop: 8 }}>This is more than {name(from)} owes {name(to)} — the difference will show as a balance.</T>}
       </Card>
       <DateField label="Date" value={date} onChange={(d) => d && setDate(d)} />
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{METHODS.map((m) => <Chip key={m} label={m} selected={method === m} onPress={() => setMethod(method === m ? null : m)} />)}</View>
+      <MethodChips value={method} onChange={setMethod} label={'Paid with'} />
       <Field label="Notes (optional)" value={notes ?? ''} onChangeText={setNotes} multiline maxLength={2000} />
       <PickerSheet visible={!!pick} onClose={() => setPick(null)} title={pick === 'from' ? 'Who paid?' : 'Who received?'}
         options={members.map((m) => ({ value: m.id, label: name(m.id), sub: (bal[m.id] ?? 0) === 0 ? 'Settled' : (bal[m.id] > 0 ? 'Gets back ' : 'Owes ') + formatMoney(bal[m.id], cur, { sign: true }), icon: <Avatar name={m.name} size={36} /> }))}

@@ -5,21 +5,22 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 export type DateFmt = 'DD MMM YYYY' | 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD';
 
 type S = {
-  theme: ThemeMode; currency: string; dateFormat: DateFmt; appLock: boolean; lastGroupId: string | null;
+  theme: ThemeMode; currency: string; dateFormat: DateFmt; appLock: boolean; lastGroupId: string | null; lastMethod: string | null;
   rev: number; // bumped after every data mutation → screens re-query
   load: () => void;
-  set: <K extends 'theme' | 'currency' | 'dateFormat' | 'appLock' | 'lastGroupId'>(k: K, v: S[K]) => void;
+  set: <K extends 'theme' | 'currency' | 'dateFormat' | 'appLock' | 'lastGroupId' | 'lastMethod'>(k: K, v: S[K]) => void;
   bump: () => void;
 };
 
 export const useSettings = create<S>((set) => ({
-  theme: 'system', currency: 'INR', dateFormat: 'DD MMM YYYY', appLock: false, lastGroupId: null, rev: 0,
+  theme: 'system', currency: 'INR', dateFormat: 'DD MMM YYYY', appLock: false, lastGroupId: null, lastMethod: null, rev: 0,
   load: () => set({
     theme: (getSetting('theme') as ThemeMode) ?? 'system',
     currency: getSetting('currency') ?? 'INR',
     dateFormat: (getSetting('dateFormat') as DateFmt) ?? 'DD MMM YYYY',
     appLock: getSetting('appLock') === '1',
     lastGroupId: getSetting('lastGroupId'),
+    lastMethod: getSetting('lastMethod') || null,
   }),
   set: (k, v) => {
     setSetting(k, typeof v === 'boolean' ? (v ? '1' : '0') : String(v ?? ''));

@@ -16,3 +16,11 @@ const pad = (n: number) => String(n).padStart(2, '0');
 export const toYmd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const today = () => toYmd(new Date());
 export const isYmd = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z')) && new Date(s + 'T00:00:00Z').toISOString().startsWith(s);
+
+/** Quick date ranges for filters: this month, last month, this year. */
+export function periodRange(kind: string, d = new Date()): { from?: string; to?: string } {
+  if (kind === 'month') return { from: toYmd(new Date(d.getFullYear(), d.getMonth(), 1)) };
+  if (kind === 'last') return { from: toYmd(new Date(d.getFullYear(), d.getMonth() - 1, 1)), to: toYmd(new Date(d.getFullYear(), d.getMonth(), 0)) };
+  if (kind === 'year') return { from: `${d.getFullYear()}-01-01` };
+  return {};
+}
