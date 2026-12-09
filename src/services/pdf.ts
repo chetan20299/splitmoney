@@ -1,6 +1,7 @@
 import * as R from '../db/repo';
 import { settlementPlan } from '../core/split';
-import { formatMoney, sum } from '../core/money';
+import { formatMoney as fmMoney, sum, currencySymbol } from '../core/money';
+import { rateInfo } from './rates';
 import { PERIOD_PER, daysLabel } from '../core/interest';
 import { fmtDate, monthLabel } from '../state/settings';
 import { BRAND } from '../config/brand';
@@ -8,6 +9,23 @@ import { logoSvg } from '../ui/logo';
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const LOGO = logoSvg(34);
+
+/** The PDF font (Noto Sans subset) draws ₹ € £ ¥ and ASCII; any other symbol (₫, ฿…) prints as the code: "VND 520,000". */
+const formatMoney = (v: number, cur: string, o?: Parameters<typeof fmMoney>[2]) => {
+  const t = fmMoney(v, cur, o);
+  return /^[\x20-\x7E₹€£¥\u2212\u00A0]*$/.test(t) ? t : t.replace(currencySymbol(cur).trim(), cur + ' ');
+};
+/** Original amount of an entry paid in another currency, and its rate: "VND 520,000" / "@ ₹0.003564". */
+const origCell = (fx: R.Fx, groupCur: string) => `${formatMoney(fx.amount + (fx.fee ?? 0), fx.currency)}\n@ ${formatMoney(0, groupCur).replace(/[\d.,]+/, '')}${Number(fx.rate.toPrecision(4))}`;
+
+/** Group money in the report: recorded in the group currency, optionally shown in another one at today's (or a locked) rate. */
+function viewOf(g: R.Group, show?: string) {
+  const r = show && show !== g.currency ? rateInfo(g.currency, show) : null;
+  const cur = r ? show! : g.currency, k = r?.rate ?? 1;
+  const cv = (v: number) => Math.round(v * k);
+  return { cur, converted: !!r, k, m: (v: number) => formatMoney(cv(v), cur), s: (v: number) => formatMoney(cv(v), cur, { sign: true }),
+    note: r ? `Amounts shown in ${show} at 1 ${g.currency} = ${formatMoney(0, show!).replace(/[\d.,]+/, '')}${Number(r.rate.toPrecision(5))} (${r.source === 'locked' ? 'your locked rate' : `rate of ${r.date ? fmtDate(r.date) : 'today'}`}). Recorded in ${g.currency}; entries paid in another currency also show the original amount.` : null };
+}
 
 type Cell = string | { v: string; cls?: string };
 export type Block =
@@ -74,8 +92,8 @@ function byMethodRows(ts: { kind: string; amount: number; payment_method: string
 export type GroupReportFilter = R.HistoryFilter;
 
 /** One member's own statement inside a group: what they paid, their share per category, and every entry they are in. */
-function memberBlocks(groupId: string, pid: string): Block[] {
-  const g = R.getGroup(groupId)!, cur = g.currency, m = (v: number) => formatMoney(v, cur);
+function memberBlocks(groupId: string, pid: string, show?: string): Block[] {
+  const g = R.getGroup(groupId)!, V = viewOf(g, show), m = V.m;
   const bal = R.groupBalances(groupId)[pid] ?? 0, c = R.groupContributions(groupId).find((x) => x.person_id === pid);
   const unpaid = R.groupInterest(groupId)[pid] ?? 0;
   const txns = R.groupTxns(groupId).filter((t) => t.shr.some((s) => s.personId === pid))
@@ -91,7 +109,7 @@ function memberBlocks(groupId: string, pid: string): Block[] {
   }
   const share = c?.share ?? 0;
   return [
-    { kind: 'kv', items: [['Paid', m(c?.paid ?? 0)], ['Own share', m(share)], ['Balance', sgn(bal, cur), balCls(bal)], [bal < 0 ? 'Pending for' : 'Group running', daysLabel(R.groupDays(groupId))],
+    { kind: 'kv', items: [['Paid', m(c?.paid ?? 0)], ['Own share', m(share)], ['Balance', V.s(bal), balCls(bal)], [bal < 0 ? 'Pending for' : 'Group running', daysLabel(R.groupDays(groupId))],
       ['Settled: paid', m(settledOut), 'b'], ['Settled: received', m(settledIn), 'b'], ...(unpaid ? [['Interest unpaid', m(unpaid), 'o']] as [string, string, string?][] : []), ['Entries', String(txns.length)]] },
     { kind: 'table', heading: 'Own share by category', cols: [{ h: 'Category', w: '46%' }, { h: 'Entries', right: true, w: '14%' }, { h: 'Own share', right: true }, { h: 'Of total', right: true, w: '14%' }],
       rows: [...cat].filter(([, v]) => v.v).sort((a, b) => b[1].v - a[1].v).map(([k, v]) => [k, String(v.n), m(v.v), share ? `${Math.round((v.v / share) * 100)}%` : '—']), empty: 'No expenses shared' },
@@ -99,25 +117,24 @@ function memberBlocks(groupId: string, pid: string): Block[] {
       rows: txns.map((t) => {
         const s = t.shr.find((x) => x.personId === pid)!, eff = R.signed(t.kind, s), off = t.status === 'cancelled';
         const what = t.kind === 'settlement' ? (s.paid ? `Paid ${nm(t.shr.find((x) => x.owed)!.personId)}` : `Received from ${nm(t.shr.find((x) => x.paid)!.personId)}`) : t.description;
-        return [fmtDate(t.date), what + (t.kind === 'refund' ? ' · Refund' : '') + (off ? ' (cancelled)' : '') + (t.fx ? ` · ${R.fxLabel(t.fx)}` : ''),
+        return [fmtDate(t.date), what + (t.kind === 'refund' ? ' · Refund' : '') + (off ? ' (cancelled)' : '') + (t.fx ? ` · paid ${R.fxLabel(t.fx)}` : ''),
           t.kind === 'settlement' ? 'Settlement' : R.categoryName(t.category) || '—', s.paid ? m(s.paid) : '—', s.owed ? m(s.owed) : '—',
-          { v: off ? m(0) : sgn(eff, cur), cls: off ? 'muted' : t.kind === 'settlement' ? 'b' : balCls(eff) }];
+          { v: off ? m(0) : V.s(eff), cls: off ? 'muted' : t.kind === 'settlement' ? 'b' : balCls(eff) }];
       }), empty: 'No entries' },
     { kind: 'note', text: 'Effect: + means the group owes them more, − means they owe more. Paid with settlements and refunds included.' },
   ];
 }
 
 /** A single member's statement for one group (its own PDF). */
-export function groupMemberReportBlocks(groupId: string, pid: string) {
-  const g = R.getGroup(groupId)!, p = R.getPerson(pid)!;
-  return { title: `${g.name} · ${p.name}`, subtitle: `Member statement · ${fmtDate(R.groupStart(groupId))} – today · ${g.currency}`, blocks: memberBlocks(groupId, pid) };
+export function groupMemberReportBlocks(groupId: string, pid: string, show?: string) {
+  const g = R.getGroup(groupId)!, p = R.getPerson(pid)!, V = viewOf(g, show);
+  return { title: `${g.name} · ${p.name}`, subtitle: `Member statement · ${fmtDate(R.groupStart(groupId))} – today · ${V.cur}`, blocks: [...(V.note ? [{ kind: 'note', text: V.note } as Block] : []), ...memberBlocks(groupId, pid, show)] };
 }
 
 /** Group report. With a filter (dates, type, category, payment method, member, search) it covers only the matching entries. */
-export function groupReportBlocks(groupId: string, filter?: GroupReportFilter, filterLabel?: string): { title: string; subtitle: string; blocks: Block[] } {
+export function groupReportBlocks(groupId: string, filter?: GroupReportFilter, filterLabel?: string, show?: string): { title: string; subtitle: string; blocks: Block[] } {
   const g = R.getGroup(groupId)!;
-  const cur = g.currency;
-  const m = (v: number) => formatMoney(v, cur);
+  const V = viewOf(g, show), m = V.m;
   const members = R.groupMembers(groupId);
   const name = new Map(members.map((p) => [p.id, p.name + (p.is_self ? ' (You)' : '')]));
   const pname = (id: string) => name.get(id) ?? R.getPerson(id)?.name ?? '?';
@@ -149,11 +166,39 @@ export function groupReportBlocks(groupId: string, filter?: GroupReportFilter, f
   for (const t of active) if (t.kind !== 'settlement') { const k = R.categoryName(t.category) || 'Other'; cat.set(k, (cat.get(k) ?? 0) + (t.kind === 'refund' ? -t.amount : t.amount)); }
   const catRows = [...cat].sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, m(v), spent ? `${Math.round((v / spent) * 100)}%` : '—'] as Cell[]);
 
+  // Spending per currency it was paid in, against what it was recorded as.
+  const anyFx = txns.some((t) => t.fx);
+  const byCur = new Map<string, { n: number; orig: number; rec: number }>();
+  for (const t of active) if (t.kind === 'expense' || t.kind === 'refund') {
+    const k = t.fx?.currency ?? g.currency, sg = t.kind === 'refund' ? -1 : 1, r = byCur.get(k) ?? byCur.set(k, { n: 0, orig: 0, rec: 0 }).get(k)!;
+    r.n++; r.orig += sg * (t.fx ? t.fx.amount + (t.fx.fee ?? 0) : t.amount); r.rec += sg * t.amount;
+  }
+  const gsym = formatMoney(0, g.currency).replace(/[\d.,]+/, '');
+  const curTable: Block | null = byCur.size > 1 || anyFx ? { kind: 'table', heading: 'Spending by currency paid in',
+    cols: [{ h: 'Currency', w: '18%' }, { h: 'Entries', right: true, w: '10%' }, { h: 'Paid', right: true }, { h: `Recorded (${V.cur})`, right: true }, { h: `Avg rate (${g.currency})`, right: true, w: '17%' }, { h: `Today (${g.currency})`, right: true, w: '15%' }],
+    rows: [...byCur].sort((a, b) => b[1].rec - a[1].rec).map(([k, v]) => {
+      const today = k === g.currency ? null : rateInfo(k, g.currency);
+      return [k === g.currency ? `${k} (group)` : k, String(v.n), formatMoney(v.orig, k), { v: m(v.rec), cls: 'b' },
+        k === g.currency ? '—' : v.orig ? `${gsym}${Number((v.rec / v.orig).toPrecision(4))}` : '—', today ? `${gsym}${Number(today.rate.toPrecision(4))}` : '—'];
+    }) } : null;
+  // What exchanged money really cost (INR → USD → VND), against today's market rate.
+  const costs = [...R.exchangeCosts(groupId)];
+  const chainTable: Block | null = costs.length ? { kind: 'table', heading: 'How your money was converted',
+    cols: [{ h: 'Currency', w: '12%' }, { h: 'Route', w: '26%' }, { h: 'You got', right: true }, { h: `It cost (${g.currency})`, right: true }, { h: `Your rate (${g.currency})`, right: true, w: '14%' }, { h: 'Market today', right: true, w: '15%' }],
+    rows: costs.map(([k, x]) => {
+      const mk = rateInfo(k, g.currency), diff = mk ? (x.rate / mk.rate - 1) * 100 : null;
+      return [k, x.path.join(' › '), formatMoney(x.got, k), formatMoney(Math.round(x.cost), g.currency), { v: `${gsym}${Number(x.rate.toPrecision(4))}`, cls: 'b' },
+        mk ? { v: `${gsym}${Number(mk.rate.toPrecision(4))}${diff != null && Math.abs(diff) >= 0.5 ? `\n${diff > 0 ? '+' : '−'}${Math.abs(diff).toFixed(1)}% ${diff > 0 ? 'dearer' : 'cheaper'}` : ''}`, cls: diff != null && diff > 0.5 ? 'o' : '' } : '—'];
+    }) } : null;
+  const fxBlocks = [curTable, chainTable, ...(chainTable ? [{ kind: 'note', text: 'Your rate = what each unit really cost through your exchanges (several exchanges are averaged). Use it on an expense with “Use your exchange rate” so the group shares the true cost.' } as Block] : [])].filter(Boolean) as Block[];
+
   const txnTable: Block = { kind: 'table', heading: filtered ? 'Matching transactions' : 'Transactions',
-    cols: [{ h: 'Date', w: '12%' }, { h: 'Description', w: '21%' }, { h: 'Category', w: '12%' }, { h: 'Paid by', w: '14%' }, { h: 'Split between', w: '15%' }, { h: 'Paid with', w: '11%' }, { h: 'Amount', right: true, w: '15%' }],
+    cols: [{ h: 'Date', w: '11%' }, { h: 'Description', w: anyFx ? '16%' : '21%' }, { h: 'Category', w: '11%' }, { h: 'Paid by', w: anyFx ? '12%' : '14%' }, { h: 'Split between', w: anyFx ? '13%' : '16%' }, { h: 'Paid with', w: '10%' },
+      ...(anyFx ? [{ h: 'Paid in', right: true, w: '14%' }] : []), { h: `Amount (${V.cur})`, right: true }],
     rows: txns.map((t) => [fmtDate(t.date), t.description + (t.kind !== 'expense' ? ` · ${kindLabel[t.kind]}` : '') + (t.status === 'cancelled' ? ' (cancelled)' : '')
-        + (t.fx ? ` · paid ${R.fxLabel(t.fx)}` : '') + (t.fee ? ` · incl. ${m(t.fee.amount)} ATM/bank fee${t.fee.mode === 'payer' ? ' (payer)' : ''}` : ''),
+        + (t.fee ? ` · incl. ${m(t.fee.amount)} ATM/bank fee${t.fee.mode === 'payer' ? ' (payer)' : ''}` : ''),
       t.kind === 'settlement' ? '—' : R.categoryName(t.category) || '—', t.payers ?? '', t.parts ?? '', t.payment_method || '—',
+      ...(anyFx ? [t.fx ? origCell(t.fx, g.currency) : { v: g.currency, cls: 'muted' }] : []),
       { v: m(t.amount), cls: t.status === 'cancelled' ? 'muted' : t.kind === 'settlement' ? 'b' : t.kind === 'refund' ? 'g' : '' }]),
     empty: 'No transactions match' };
   const methodTable: Block = { kind: 'table', heading: 'By payment method', cols: [{ h: 'Paid with' }, { h: 'Expenses', right: true }, { h: 'Settlements', right: true }, { h: 'Entries', right: true, w: '14%' }], rows: byMethodRows(active, m), empty: 'No payments' };
@@ -167,7 +212,8 @@ export function groupReportBlocks(groupId: string, filter?: GroupReportFilter, f
       blocks: [
         { kind: 'kv', items: [['Expenses (filtered)', m(spent)], ['Settled (filtered)', m(settledAmt), 'b'], ['Entries', String(txns.length)], ['Group pending', m(sum(Object.values(bal).filter((v) => v > 0))), 'o']] },
         { kind: 'note', text: `Filter: ${filterLabel || 'Custom'}. Totals above cover only the matching entries; “Group pending” is the whole group's open balance.` },
-        catTable, methodTable, whoHowTable, txnTable,
+        ...(V.note ? [{ kind: 'note', text: V.note } as Block] : []),
+        ...fxBlocks, catTable, methodTable, whoHowTable, txnTable,
       ],
     };
   }
@@ -180,25 +226,26 @@ export function groupReportBlocks(groupId: string, filter?: GroupReportFilter, f
     title: g.name,
     subtitle: `Group report · ${stats.first ? `${fmtDate(stats.first)} – ${fmtDate(stats.last!)}` : 'No transactions'} · ${members.length} members · running ${daysLabel(days)}`,
     blocks: [
+      ...(V.note ? [{ kind: 'note', text: V.note } as Block] : []),
       { kind: 'kv', items: [['Total expenses', m(stats.spent)], ['Settled', m(stats.settled), 'b'], ['Transactions', String(stats.count)], ['Pending', m(sum(Object.values(bal).filter((v) => v > 0))), 'o'],
         ['Running for', daysLabel(days)],
         ...(hasI ? [['Interest', `${(g.interest!.rate / 100).toFixed(2).replace(/\.?0+$/, '')}% ${PERIOD_PER[g.interest!.period]}`], ['Interest unpaid', m(sum(Object.values(unpaid))), 'o']] as [string, string, string?][] : [])] },
       { kind: 'table', heading: 'Members & balances', cols: [{ h: 'Member', w: '30%' }, { h: 'Paid', right: true }, { h: 'Share', right: true }, { h: 'Balance', right: true }, ...(hasI ? [{ h: 'Interest', right: true }] : [])],
-        rows: members.map((mm) => [name.get(mm.id)!, m(contrib.get(mm.id)?.paid ?? 0), m(contrib.get(mm.id)?.share ?? 0), { v: sgn(bal[mm.id] ?? 0, cur), cls: balCls(bal[mm.id] ?? 0) },
+        rows: members.map((mm) => [name.get(mm.id)!, m(contrib.get(mm.id)?.paid ?? 0), m(contrib.get(mm.id)?.share ?? 0), { v: V.s(bal[mm.id] ?? 0), cls: balCls(bal[mm.id] ?? 0) },
           ...(hasI ? [unpaid[mm.id] ? { v: m(unpaid[mm.id]), cls: 'o' } : '—'] : [])]) },
       { kind: 'table', heading: 'Pending payments (suggested settlement)', cols: [{ h: 'From' }, { h: 'To' }, { h: 'Pending for', w: '15%' }, { h: 'Amount', right: true }, ...(hasI ? [{ h: '+ Interest', right: true }, { h: 'Total', right: true }] : [])],
         rows: plan.map((x) => [name.get(x.from) ?? '?', name.get(x.to) ?? '?', daysLabel(days), { v: m(x.amount), cls: 'o' },
           ...(hasI ? [m(iFor(x.from, x.amount)), { v: m(x.amount + iFor(x.from, x.amount)), cls: 'o' }] : [])]), empty: 'All settled up' },
       { kind: 'table', heading: 'Completed settlements', cols: [{ h: 'Date', w: '16%' }, { h: 'Details' }, { h: 'Paid with', w: '16%' }, { h: 'Amount', right: true, w: '20%' }],
         rows: txns.filter((t) => t.kind === 'settlement' && t.status === 'active').map((t) => [fmtDate(t.date), t.description, t.payment_method || '—', { v: m(t.amount), cls: 'b' }]), empty: 'No settlements yet' },
-      catTable, methodTable, whoHowTable, txnTable,
+      ...fxBlocks, catTable, methodTable, whoHowTable, txnTable,
       ...(R.listExchanges(groupId).length ? [{ kind: 'table', heading: 'Currency exchanges (for reference, not in totals)', cols: [{ h: 'Date', w: '13%' }, { h: 'Gave', right: true }, { h: 'Got', right: true }, { h: 'Rate', w: '22%' }, { h: 'Where / who', w: '24%' }],
-        rows: R.listExchanges(groupId).reverse().map((x) => [fmtDate(x.date), formatMoney(x.from_amt, x.from_cur), formatMoney(x.to_amt, x.to_cur), `1 ${x.to_cur} = ${Number((1 / R.exchangeRate(x)).toPrecision(6))} ${x.from_cur}`,
+        rows: R.listExchanges(groupId).reverse().map((x) => [fmtDate(x.date), formatMoney(x.from_amt, x.from_cur), formatMoney(x.to_amt, x.to_cur), (R.exchangeRate(x) >= 1 ? `1 ${x.from_cur} = ${Number(R.exchangeRate(x).toPrecision(6)).toLocaleString('en-IN')} ${x.to_cur}` : `1 ${x.to_cur} = ${Number((1 / R.exchangeRate(x)).toPrecision(6))} ${x.from_cur}`),
           [x.location, x.person_id ? name.get(x.person_id) ?? R.getPerson(x.person_id)?.name : null].filter(Boolean).join(' · ') || '—']) } as Block] : []),
       { kind: 'table', heading: 'Final settlement summary', cols: [{ h: 'Member' }, { h: 'Status' }, { h: 'Amount', right: true }],
-        rows: members.map((mm) => { const v = bal[mm.id] ?? 0; return [name.get(mm.id)!, { v: v > 0 ? 'To receive' : v < 0 ? 'To pay' : 'Settled', cls: v > 0 ? 'g' : v < 0 ? 'red' : 'b' }, { v: sgn(v, cur), cls: balCls(v) }]; }) },
+        rows: members.map((mm) => { const v = bal[mm.id] ?? 0; return [name.get(mm.id)!, { v: v > 0 ? 'To receive' : v < 0 ? 'To pay' : 'Settled', cls: v > 0 ? 'g' : v < 0 ? 'red' : 'b' }, { v: V.s(v), cls: balCls(v) }]; }) },
       // Then a new page per member with their own entries and categories.
-      ...members.flatMap((mm) => [{ kind: 'page', title: `${name.get(mm.id)} · own statement` } as Block, ...memberBlocks(groupId, mm.id)]),
+      ...members.flatMap((mm) => [{ kind: 'page', title: `${name.get(mm.id)} · own statement` } as Block, ...memberBlocks(groupId, mm.id, show)]),
     ],
   };
 }

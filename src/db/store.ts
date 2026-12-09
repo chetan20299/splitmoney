@@ -70,7 +70,7 @@ let dirty = new Map<TableName, Set<any>>();
 function touch(t: TableName, key: any, next: Row | undefined) {
   const m = tables[t];
   if (depth) undo.push([t, key, m.get(key)]);
-  next ? m.set(key, next) : m.delete(key);
+  if (next) m.set(key, next); else m.delete(key);
   if (idb) (dirty.get(t) ?? dirty.set(t, new Set()).get(t)!).add(key);
   ver++;
   if (!depth) schedule();
@@ -90,7 +90,7 @@ export function tx<T>(fn: () => T): T {
   } catch (e) {
     for (let i = undo.length - 1; i >= mark; i--) {
       const [t, key, prev] = undo[i];
-      prev ? tables[t].set(key, prev) : tables[t].delete(key);
+      if (prev) tables[t].set(key, prev); else tables[t].delete(key);
     }
     undo.length = mark;
     ver++;
@@ -125,7 +125,7 @@ async function flush() {
   const t = idb.transaction([...batch.keys()], 'readwrite');
   for (const [name, keys] of batch) {
     const os = t.objectStore(name);
-    for (const k of keys) { const r = tables[name].get(k); r ? os.put(enc(name, r), k) : os.delete(k); }
+    for (const k of keys) { const r = tables[name].get(k); if (r) os.put(enc(name, r), k); else os.delete(k); }
   }
   await done(t);
   channel?.postMessage('changed');

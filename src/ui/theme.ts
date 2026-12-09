@@ -49,7 +49,8 @@ export const type = {
   amount: { fontSize: 16, fontWeight: '800', ...num } as TextStyle,
 };
 
-export const GROUP_COLORS = ['#2563EB', '#059669', '#D97706', '#DC2626', '#7C3AED', '#DB2777', '#0891B2', '#172554'];
+export const GROUP_COLORS = ['#2563EB', '#059669', '#D97706', '#DC2626', '#7C3AED', '#DB2777', '#0891B2', '#172554',
+  '#4F46E5', '#0D9488', '#65A30D', '#EA580C', '#C026D3', '#E11D48', '#475569', '#92400E'];
 
 export function useTheme(): Palette {
   const mode = useSettings((s) => s.theme);

@@ -212,7 +212,7 @@ export function applyImport(plan: ImportPlan, dec: Decisions): ImportResult {
           if (m) {
             const same = m.group_id === target && txnSig(m, localShares(m)) ===
               txnSig(t, shares.map((s) => ({ ...s, person_id: mapP(s.person_id) })));
-            same ? res.duplicatesSkipped++ : res.conflictsSkipped++;
+            if (same) res.duplicatesSkipped++; else res.conflictsSkipped++;
             continue;
           }
         }

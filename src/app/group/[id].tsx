@@ -3,13 +3,14 @@ import { View, Text, TextInput } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Plus, Handshake, Share2, MoreHorizontal, Pencil, FileText, Archive, ArchiveRestore, Trash2, RotateCcw, Search, SlidersHorizontal, X, Bell, ArrowLeftRight } from '../../ui/icons';
 import { useTheme, type, space, radius } from '../../ui/theme';
-import { Screen, Hero, Stat, Button, Segmented, Section, Card, Avatar, Row, Empty, IconButton, Sheet, ListRow, Divider, act, confirm, GroupIcon, AvatarStack, Money, showError, Signed, Chip, DateField, PickerSheet } from '../../ui/kit';
+import { Screen, Hero, Stat, Button, Segmented, Section, Card, Avatar, Row, Empty, IconButton, Sheet, ListRow, Divider, act, confirm, GroupIcon, AvatarStack, Money, showError, Signed, Chip, DateField, T } from '../../ui/kit';
 import { TxnRow, ListCard } from '../../ui/rows';
 import { useData } from '../../state/useData';
 import * as R from '../../db/repo';
 import { settlementPlan } from '../../core/split';
 import { formatMoney, sum, currencySymbol } from '../../core/money';
-import { fmtRate } from '../../ui/currency';
+import { fmtRate, CurrencyPicker } from '../../ui/currency';
+import { ensureRates } from '../../services/rates';
 import { periodRange } from '../../core/id';
 import { daysLabel, PERIOD_PER } from '../../core/interest';
 import { fmtDate } from '../../state/settings';
@@ -18,14 +19,14 @@ import { openPdf as exportPdf } from '../../ui/pdfSheet';
 
 type Tab = 'overview' | 'balances' | 'activity' | 'settlements';
 /** Group expense filter. period: '' any | month | last | year | custom (from/to). */
-type GF = { period?: string; from?: string; to?: string; types?: string[]; categories?: string[]; methods?: string[]; personId?: string };
+type GF = { period?: string; from?: string; to?: string; types?: string[]; categories?: string[]; methods?: string[]; personId?: string; currencies?: string[] };
 const KINDS = [{ v: 'expense', l: 'Expenses' }, { v: 'settlement', l: 'Settlements' }, { v: 'refund', l: 'Refunds' }];
 const PERIODS = [['', 'Any time'], ['month', 'This month'], ['last', 'Last month'], ['year', 'This year'], ['custom', 'Custom']];
 const toHist = (f: GF, q: string): R.HistoryFilter => ({
   ...(f.period && f.period !== 'custom' ? periodRange(f.period) : { from: f.from, to: f.to }),
-  types: f.types, categories: f.categories, methods: f.methods, personId: f.personId, q: q.trim() || undefined,
+  types: f.types, categories: f.categories, methods: f.methods, personId: f.personId, currencies: f.currencies, q: q.trim() || undefined,
 });
-const countOf = (f: GF) => ['period', 'personId'].filter((k) => (f as any)[k]).length + [f.types, f.categories, f.methods].filter((x) => x?.length).length;
+const countOf = (f: GF) => ['period', 'personId'].filter((k) => (f as any)[k]).length + [f.types, f.categories, f.methods, f.currencies].filter((x) => x?.length).length;
 const flip = (xs: string[] | undefined, v: string) => (xs?.includes(v) ? xs.filter((x) => x !== v) : [...(xs ?? []), v]);
 
 export default function GroupDetail() {
@@ -39,7 +40,9 @@ export default function GroupDetail() {
   const [gf, setGf] = useState<GF>({});
   const [draft, setDraft] = useState<GF>({});
   const [filterOpen, setFilterOpen] = useState(false);
-  const [memberPdf, setMemberPdf] = useState(false);
+  // PDF options: who it is for ('' = whole group), the currency amounts are shown in, and which paid-in currencies to include.
+  const [pdfOpt, setPdfOpt] = useState<{ who: string; show: string; only: string[] } | null>(null);
+  const [pdfPick, setPdfPick] = useState(false);
   const hf = useMemo(() => toHist(gf, q), [gf, q]);
   const nFilters = countOf(gf) + (q.trim() ? 1 : 0);
   const { data } = useData(() => {
@@ -48,13 +51,24 @@ export default function GroupDetail() {
     const members = R.groupMembers(id);
     const bal = R.groupBalances(id);
     return { g, members, bal, stats: R.groupStats(id), days: R.groupDays(id), unpaid: R.groupInterest(id), exchanges: R.listExchanges(id), contrib: new Map(R.groupContributions(id).map((x) => [x.person_id, x])), plan: settlementPlan(bal), hist: R.listHistory({ ...hf, groupId: id }, limit, 0), all: nFilters ? R.listHistory({ ...hf, groupId: id }, 1e6, 0) : null, overview: R.listHistory({ groupId: id }, 5, 0), self: R.getSelf()?.id,
-      cats: [...R.CATEGORIES.map((k) => ({ id: k.id, name: k.name })), ...R.customCategories().map((x) => ({ id: x, name: x }))] };
+      cats: [...R.CATEGORIES.map((k) => ({ id: k.id, name: k.name })), ...R.customCategories().map((x) => ({ id: x, name: x }))], curs: R.groupCurrencies(id) };
   }, [id, limit, hf, nFilters]);
   const draftCount = useMemo(() => (filterOpen ? R.listHistory({ ...toHist(draft, q), groupId: id }, 1e6, 0).length : 0), [filterOpen, draft, q, id]);
 
   if (data === null) return <Screen title="Group"><Empty art="group" title="Group not found" body="It may have been deleted." cta="Back to groups" onCta={() => router.replace('/groups')} /></Screen>;
   if (!data) return <Screen title="Group"><View /></Screen>;
-  const { g, members, bal, stats, plan, hist, self, contrib, all, overview, cats, days, unpaid, exchanges } = data;
+  const { g, members, bal, stats, plan, hist, self, contrib, all, overview, cats, curs, days, unpaid, exchanges } = data;
+  const makePdf = async () => {
+    const o = pdfOpt!;
+    setBusy(true);
+    try {
+      if (o.show !== g.currency) await ensureRates(g.currency); // today's rate, downloaded once a day
+      setPdfOpt(null);
+      const r = o.who ? groupMemberReportBlocks(id, o.who, o.show)
+        : groupReportBlocks(id, o.only.length ? { currencies: o.only } : undefined, o.only.length ? `Paid in ${o.only.join(', ')}` : undefined, o.show);
+      await exportPdf(r, { scope: 'group', groupId: id });
+    } catch (e) { showError(e); } finally { setBusy(false); }
+  };
   const remind = (pid: string) => router.push({ pathname: '/remind', params: { groupId: id, personId: pid } });
   const name = (pid: string) => (pid === self ? 'You' : members.find((m) => m.id === pid)?.name ?? '?');
   const my = self ? bal[self] ?? 0 : 0;
@@ -68,6 +82,7 @@ export default function GroupDetail() {
     if (gf.types?.length) parts.push(gf.types.map((t) => KINDS.find((k) => k.v === t)?.l ?? t).join(', '));
     if (gf.categories?.length) parts.push(gf.categories.map(R.categoryName).join(', '));
     if (gf.methods?.length) parts.push('Paid with ' + gf.methods.join(', '));
+    if (gf.currencies?.length) parts.push('Paid in ' + gf.currencies.join(', '));
     if (gf.personId) parts.push('Involving ' + name(gf.personId));
     if (q.trim()) parts.push(`“${q.trim()}”`);
     return parts.join(' · ');
@@ -232,6 +247,11 @@ export default function GroupDetail() {
         <Section title="Type">
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{KINDS.map((k) => <Chip key={k.v} label={k.l} selected={!!draft.types?.includes(k.v)} onPress={() => setDraft({ ...draft, types: flip(draft.types, k.v) })} />)}</View>
         </Section>
+        {curs.length > 1 && (
+          <Section title="Paid in currency">
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{curs.map((k, i) => <Chip key={k} label={i === 0 ? `${k} (group)` : k} selected={!!draft.currencies?.includes(k)} onPress={() => setDraft({ ...draft, currencies: flip(draft.currencies, k) })} />)}</View>
+          </Section>
+        )}
         <Section title="Paid with">
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{R.PAYMENT_METHODS.map((x) => <Chip key={x} label={x} selected={!!draft.methods?.includes(x)} onPress={() => setDraft({ ...draft, methods: flip(draft.methods, x) })} />)}</View>
         </Section>
@@ -243,22 +263,47 @@ export default function GroupDetail() {
         </Section>
       </Sheet>
 
-      <PickerSheet visible={memberPdf} onClose={() => setMemberPdf(false)} title="Member statement"
-        options={members.map((x) => ({ value: x.id, label: name(x.id), sub: (bal[x.id] ?? 0) === 0 ? 'Settled' : `${bal[x.id] > 0 ? 'Gets back' : 'Owes'} ${m(Math.abs(bal[x.id]))}`, icon: <Avatar name={x.name} size={32} /> }))}
-        onPick={(pid) => exportPdf(groupMemberReportBlocks(id, pid), { scope: 'group', groupId: id }).catch(showError)} />
+      <Sheet visible={!!pdfOpt} onClose={() => setPdfOpt(null)} title="PDF report"
+        footer={<Button title={busy ? 'Getting today’s rates…' : 'Create PDF'} icon={<FileText size={18} color="#fff" />} loading={busy} onPress={makePdf} />}>
+        {pdfOpt && <>
+          <Section title="Report for">
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              <Chip label="Whole group" selected={!pdfOpt.who} onPress={() => setPdfOpt({ ...pdfOpt, who: '' })} />
+              {members.map((x) => <Chip key={x.id} label={name(x.id)} selected={pdfOpt.who === x.id} onPress={() => setPdfOpt({ ...pdfOpt, who: x.id })} />)}
+            </View>
+            <T v="caption" color={c.sub}>{pdfOpt.who ? 'Their own entries, share by category and balance.' : 'Everything, then a page per member with their own entries.'}</T>
+          </Section>
+          <Section title="Show amounts in">
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {[...new Set([g.currency, ...curs, pdfOpt.show])].map((k) => <Chip key={k} label={k === g.currency ? `${k} (group)` : k} selected={pdfOpt.show === k} onPress={() => setPdfOpt({ ...pdfOpt, show: k })} />)}
+              <Chip label="Other…" onPress={() => setPdfPick(true)} />
+            </View>
+            <T v="caption" color={c.sub}>{pdfOpt.show === g.currency ? `As recorded, in ${g.currency}.` : `Converted from ${g.currency} at today’s rate (or your locked rate). Original amounts are shown too.`}</T>
+          </Section>
+          {!pdfOpt.who && curs.length > 1 && (
+            <Section title="Include entries paid in">
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <Chip label="All currencies" selected={!pdfOpt.only.length} onPress={() => setPdfOpt({ ...pdfOpt, only: [] })} />
+                {curs.map((k, i) => <Chip key={k} label={i === 0 ? `Only ${k} (group)` : k} selected={pdfOpt.only.includes(k)} onPress={() => setPdfOpt({ ...pdfOpt, only: flip(pdfOpt.only, k) })} />)}
+              </View>
+            </Section>
+          )}
+        </>}
+      </Sheet>
+      <CurrencyPicker visible={pdfPick} onClose={() => setPdfPick(false)} title="Show amounts in" value={pdfOpt?.show ?? g.currency} base={g.currency} onPick={(k) => pdfOpt && setPdfOpt({ ...pdfOpt, show: k })} />
       <Sheet visible={more} onClose={() => setMore(false)} title={g.name}>
         <View>
           <ListRow icon={<Pencil size={18} color={c.text} />} title="Edit group & members" onPress={() => { setMore(false); router.push({ pathname: '/group/edit', params: { id } }); }} />
           <Divider />
           <ListRow icon={<Share2 size={18} color={c.text} />} title="Share group" sub="Bluetooth, Nearby/AirDrop, file, CSV or PDF" onPress={() => { setMore(false); router.push({ pathname: '/share', params: { groupId: id } }); }} />
           <Divider />
-          <ListRow icon={<FileText size={18} color={c.text} />} title={busy ? 'Preparing PDF…' : 'Group report (PDF)'} sub="Everything, then a page per member with their own entries" onPress={() => { setMore(false); pdf(); }} />
+          <ListRow icon={<FileText size={18} color={c.text} />} title={busy ? 'Preparing PDF…' : 'Group report (PDF)'} sub="Everything, then a page per member · any currency" onPress={() => { setMore(false); setPdfOpt({ who: '', show: g.currency, only: [] }); }} />
           <Divider />
-          <ListRow icon={<FileText size={18} color={c.text} />} title="Member statement (PDF)" sub="One member's own entries, share by category and balance" onPress={() => { setMore(false); setMemberPdf(true); }} />
+          <ListRow icon={<FileText size={18} color={c.text} />} title="Member statement (PDF)" sub="One member's own entries, share by category and balance" onPress={() => { setMore(false); setPdfOpt({ who: members[0]?.id ?? '', show: g.currency, only: [] }); }} />
           <Divider />
           <ListRow icon={<ArrowLeftRight size={18} color={c.text} />} title="Currency exchange note" sub="e.g. ₹50,000 → $600 at the airport. Kept for reference, not in totals" onPress={() => { setMore(false); router.push({ pathname: '/exchange', params: { groupId: id } }); }} />
           <Divider />
-          <ListRow icon={<SlidersHorizontal size={18} color={c.text} />} title="Filter & export" sub="Filter by date, category, payment method or member, then share a PDF" onPress={() => { setMore(false); setTab('activity'); setDraft(gf); setFilterOpen(true); }} />
+          <ListRow icon={<SlidersHorizontal size={18} color={c.text} />} title="Filter & export" sub="Filter by date, currency, category, payment method or member, then share a PDF" onPress={() => { setMore(false); setTab('activity'); setDraft(gf); setFilterOpen(true); }} />
           <Divider />
           <ListRow icon={g.archived ? <ArchiveRestore size={18} color={c.text} /> : <Archive size={18} color={c.text} />} title={g.archived ? 'Restore group' : 'Archive group'}
             sub={g.archived ? undefined : 'Hide it from your active list. Balances are kept.'}

@@ -28,6 +28,9 @@ export const warmPdf = () => {
 };
 
 export async function buildPdf(title: string, subtitle: string, blocks: Block[], generated: string): Promise<{ blob: Blob; pages: number }> {
+  // The embedded font has no arrow glyph: draw “›” instead of “→” (interest entries, exchange routes).
+  const fit = (t: string) => t.replace(/→/g, '›');
+  title = fit(title); subtitle = fit(subtitle); blocks = JSON.parse(fit(JSON.stringify(blocks)));
   const [{ jsPDF }, { autoTable }, a] = await Promise.all([import('jspdf'), import('jspdf-autotable'), loadAssets()]).catch(() => {
     // Only fails if a file is missing: offline before first use, or the app was updated while open.
     throw new UserError(navigator.onLine ? 'SplitMoney was just updated. Close and reopen the app, then try again.' : 'Connect to the internet once to set up PDF reports, then they work offline.');

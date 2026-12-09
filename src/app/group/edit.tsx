@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Check, UserPlus } from '../../ui/icons';
+import { Check, UserPlus, Pipette } from '../../ui/icons';
 import { useTheme, type, space, GROUP_COLORS, radius } from '../../ui/theme';
 import { Screen, Field, Button, Chip, Section, GroupIcon, GROUP_ICONS, Avatar, act, Row, Card, T, goBack, InterestFields } from '../../ui/kit';
 import { getGroup, groupMembers, listPeople, saveGroup, savePerson, getSelf } from '../../db/repo';
@@ -53,6 +53,7 @@ export default function GroupEdit() {
     else if (existing) goBack();
     else router.replace(`/group/${gid}`);
   };
+  const custom = !GROUP_COLORS.includes(color);
   const preview = useMemo(() => ({ bg: color + (c.dark ? '33' : '1F') }), [color, c.dark]);
 
   return (
@@ -111,7 +112,14 @@ export default function GroupEdit() {
                 {color === col && <Check size={16} color="#fff" strokeWidth={3} />}
               </Pressable>
             ))}
+            {/* Any colour: the phone's own colour picker */}
+            <label aria-label="Pick any colour" style={{ position: 'relative', width: 34, height: 34, borderRadius: 17, overflow: 'hidden', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+              background: custom ? color : 'conic-gradient(#EF4444, #F59E0B, #22C55E, #06B6D4, #3B82F6, #A855F7, #EF4444)' }}>
+              {custom ? <Check size={16} color="#fff" strokeWidth={3} /> : <Pipette size={15} color="#fff" strokeWidth={2.5} />}
+              <input type="color" value={color} onChange={(e) => setColor(e.target.value.toUpperCase())} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer', border: 0, padding: 0 }} />
+            </label>
           </Row>
+          {custom && <T v="caption" color={c.sub} style={{ marginTop: space.sm }}>Custom colour {color}</T>}
         </Card>
       </Section>
 

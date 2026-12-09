@@ -4,11 +4,10 @@ import { useLocalSearchParams } from 'expo-router';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { Bluetooth, FileJson, Sheet as SheetIcon, FileText, ShieldCheck, WifiOff } from '../ui/icons';
 import { useTheme, type, space } from '../ui/theme';
-import { Screen, Card, Row, Segmented, Chip, Toggle, Field, Section, GroupIcon, showError, useToast, Loader, T } from '../ui/kit';
+import { Screen, Card, Row, Segmented, Chip, Toggle, Field, Section, GroupIcon, showError, useToast, Loader, T, tap } from '../ui/kit';
 import * as R from '../db/repo';
 import { useSettings } from '../state/settings';
 import { runShare, Format } from '../services/share';
-import { tap } from '../ui/kit';
 import { isIOS } from '../services/files';
 
 const METHODS: { f: Format; icon: any; title: string; sub: string }[] = [

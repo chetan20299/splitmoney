@@ -2,12 +2,12 @@
 // (downloaded once a day), a rate you can edit, or a rate you locked.
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, Pressable, TextInput } from 'react-native';
-import { ChevronDown, Lock, Pencil, Search, X, Check } from './icons';
+import { ChevronDown, Lock, Pencil, Search, X, Check, ArrowLeftRight } from './icons';
 import { useTheme, type, space, radius } from './theme';
 import { AmountInput, Chip, Sheet, Toggle, Row, T, Divider, IconButton, InfoButton } from './kit';
 import { currencyName, currencySymbol, allCurrencies, POPULAR_CURRENCIES, formatMoney } from '../core/money';
 import { rateInfo, ensureRates, lockRate, convert, ratedCodes, listLocks, RateInfo } from '../services/rates';
-import { getSetting, setSetting, Fx } from '../db/repo';
+import { getSetting, setSetting, Fx, exchangeCosts } from '../db/repo';
 import { fmtDate } from '../state/settings';
 
 /** "1 VND = ₹0.003281" style: up to 6 significant digits, no trailing zeros. */
@@ -18,29 +18,36 @@ const parseRate = (s: string) => { const v = Number(s.replace(/,/g, '')); return
 type Filter = 'popular' | 'all' | 'locked';
 export function CurrencyPicker({ visible, onClose, value, onPick, base, title = 'Currency' }: { visible: boolean; onClose: () => void; value: string; onPick: (c: string) => void; base?: string; title?: string }) {
   const c = useTheme();
+  // Rates only where an amount gets converted (base given); plain currency choices show just the currency.
+  const ref = base;
   const [q, setQ] = useState('');
   const [f, setF] = useState<Filter>('popular');
+  const [tick, setTick] = useState(0);
+  useEffect(() => { if (visible && ref) ensureRates(ref).then(() => setTick((t) => t + 1)); }, [visible, ref]);
   const list = useMemo(() => {
     if (!visible) return [];
     const locked = new Set(listLocks().flatMap((l) => [l.from, l.to]));
     const codes = q.trim() || f === 'all' ? allCurrencies(ratedCodes(base ?? value) ?? undefined) : f === 'locked' ? [...locked].sort() : POPULAR_CURRENCIES;
     const n = q.trim().toLowerCase();
     return codes.filter((k) => !n || k.toLowerCase().includes(n) || currencyName(k).toLowerCase().includes(n));
-  }, [visible, q, f, base, value]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- tick: re-read rates once they download
+  }, [visible, q, f, base, value, tick]);
   const pick = (k: string) => { onPick(k); setQ(''); onClose(); };
   return (
-    <Sheet visible={visible} onClose={onClose} title={title}>
+    <Sheet visible={visible} onClose={onClose} title={title} tall sticky>
+      <View style={{ backgroundColor: c.bg, gap: space.md, paddingBottom: space.xs }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: c.card, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, paddingHorizontal: 12 }}>
         <Search size={18} color={c.faint} />
         <TextInput value={q} onChangeText={setQ} placeholder="Search: dong, VND, dollar…" placeholderTextColor={c.faint} autoCorrect={false} accessibilityLabel="Search currencies"
           style={[type.body, { flex: 1, minWidth: 0, color: c.text, paddingVertical: 11 }]} />
         {!!q && <IconButton icon={<X size={16} color={c.sub} />} onPress={() => setQ('')} label="Clear search" />}
       </View>
-      {!q && <Row>{([['popular', 'Popular'], ['all', 'All currencies'], ['locked', 'Locked rates']] as [Filter, string][]).map(([k, l]) => <Chip key={k} label={l} selected={f === k} onPress={() => setF(k)} />)}</Row>}
+      {!q && <Row style={{ flexWrap: 'wrap' }}>{([['popular', 'Popular'], ['all', 'All currencies'], ['locked', 'Locked rates']] as [Filter, string][]).map(([k, l]) => <Chip key={k} label={l} selected={f === k} onPress={() => setF(k)} />)}</Row>}
+      </View>
       <View>
         {list.length === 0 && <T v="caption" color={c.sub} center>{f === 'locked' && !q ? 'No locked rates yet. Lock one from any amount entered in another currency.' : 'No currency matches.'}</T>}
         {list.map((k, i) => {
-          const r = base && k !== base ? rateInfo(k, base) : null;
+          const r = ref && k !== ref ? rateInfo(k, ref) : null;
           return (
             <View key={k}>
               {i > 0 && <Divider />}
@@ -51,7 +58,7 @@ export function CurrencyPicker({ visible, onClose, value, onPick, base, title = 
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={[type.bodyStrong, { color: c.text }]} numberOfLines={1}>{k} · {currencyName(k)}</Text>
-                  {r && <Text style={[type.caption, { color: c.sub }]} numberOfLines={1}>1 {k} = {currencySymbol(base!).trim()}{fmtRate(r.rate)}{r.source === 'locked' ? ' · locked' : ''}</Text>}
+                  {!!ref && <Text style={[type.caption, { color: c.sub }]} numberOfLines={1}>{k === ref ? 'Same currency · no conversion' : r ? `1 ${k} = ${currencySymbol(ref).trim()}${fmtRate(r.rate)}${r.source === 'locked' ? ' · locked' : ''}` : 'Rate not downloaded yet'}</Text>}
                 </View>
                 {k === value && <Check size={18} color={c.primary} />}
               </Pressable>
@@ -67,11 +74,12 @@ export function CurrencyPicker({ visible, onClose, value, onPick, base, title = 
 export function CurrencyButton({ value, onChange, base, label }: { value: string; onChange: (c: string) => void; base?: string; label?: string }) {
   const c = useTheme();
   const [open, setOpen] = useState(false);
+  const r = base && value !== base ? rateInfo(value, base) : null;
   return (
     <>
       <Pressable onPress={() => setOpen(true)} accessibilityRole="button" accessibilityLabel={`${label ?? 'Currency'}: ${currencyName(value)}. Change`}
-        style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'center', paddingHorizontal: 14, paddingVertical: 8, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, backgroundColor: c.card, opacity: pressed ? 0.7 : 1 })}>
-        <Text style={[type.caption, { color: c.text, fontWeight: '700' }]}>{value} · {currencyName(value)}</Text>
+        style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'center', maxWidth: '100%', paddingHorizontal: 14, paddingVertical: 8, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, backgroundColor: c.card, opacity: pressed ? 0.7 : 1 })}>
+        <Text style={[type.caption, { color: c.text, fontWeight: '700', flexShrink: 1 }]} numberOfLines={1}>{value} · {currencyName(value)}{r ? <Text style={{ color: c.sub, fontWeight: '500' }}>{`  ·  1 = ${currencySymbol(base!).trim()}${fmtRate(r.rate)}`}</Text> : null}</Text>
         <ChevronDown size={16} color={c.sub} />
       </Pressable>
       <CurrencyPicker visible={open} onClose={() => setOpen(false)} value={value} onPick={onChange} base={base} title={label} />
@@ -113,12 +121,15 @@ export function useMoneyIn(target: string, init?: { amount: number | null; fx?: 
   };
 }
 
-export function CurrencyAmount({ m, label = 'Amount', autoFocus }: { m: MoneyIn; label?: string; autoFocus?: boolean }) {
+/** groupId: offers the real rate from that group's exchange notes (INR → USD → VND). */
+export function CurrencyAmount({ m, label = 'Amount', autoFocus, groupId }: { m: MoneyIn; label?: string; autoFocus?: boolean; groupId?: string }) {
   const c = useTheme();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
+  const mine = useMemo(() => (groupId && !m.same ? exchangeCosts(groupId).get(m.currency) ?? null : null), [groupId, m.same, m.currency]);
+  const usingMine = !!mine && m.manual != null && Math.abs(m.manual / mine.rate - 1) < 1e-9;
   const locked = m.info?.source === 'locked' && m.manual == null;
-  const status = m.manual != null ? 'Your rate' : !m.info ? (m.loading ? 'Getting today’s rate…' : 'No rate saved yet: enter one') : m.info.source === 'locked' ? 'Locked rate'
+  const status = usingMine ? `Your exchange rate · ${mine!.path.join(' → ')}` : m.manual != null ? 'Your rate' : !m.info ? (m.loading ? 'Getting today’s rate…' : 'No rate saved yet: enter one') : m.info.source === 'locked' ? 'Locked rate'
     : m.info.source === 'live' ? `Today’s rate${m.info.date ? ` · ${fmtDate(m.info.date)}` : ''}` : `Saved rate from ${fmtDate(m.info.date ?? '')} (offline)`;
   const startEdit = () => { setText(m.rate ? fmtRate(m.rate) : ''); setEditing(true); };
   const typed = parseRate(text);
@@ -149,6 +160,17 @@ export function CurrencyAmount({ m, label = 'Amount', autoFocus }: { m: MoneyIn;
                 {m.manual != null && <Chip label="Back to today’s rate" onPress={() => { m.setRate(null); setEditing(false); }} />}
               </Row>
             </View>
+          )}
+          {!!mine && (
+            <Pressable onPress={() => m.setRate(usingMine ? null : mine.rate)} accessibilityRole="switch" accessibilityState={{ checked: usingMine }}
+              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: radius.sm, borderWidth: 1, borderColor: usingMine ? c.primary : c.border, backgroundColor: usingMine ? c.card : 'transparent', opacity: pressed ? 0.7 : 1 })}>
+              <ArrowLeftRight size={18} color={c.primary} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={[type.bodyStrong, { color: c.text }]}>{usingMine ? 'Using your exchange rate' : 'Use your exchange rate'}</Text>
+                <Text style={[type.caption, { color: c.sub }]}>1 {m.currency} = {currencySymbol(m.target).trim()}{fmtRate(mine.rate)} · {mine.path.join(' → ')} · what your money really cost</Text>
+              </View>
+              {usingMine && <Check size={18} color={c.primary} />}
+            </Pressable>
           )}
           {!!m.rate && (
             <Toggle label="Lock this rate" sub={locked ? `Always used for ${m.currency} → ${m.target} until you unlock it` : 'Use this rate every time instead of the daily rate'}

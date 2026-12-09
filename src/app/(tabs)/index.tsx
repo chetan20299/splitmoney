@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, ScrollView } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { SplitSquareHorizontal, UsersRound, UserPlus, ArrowUpRight, ArrowDownLeft, Settings as Gear, Download } from '../../ui/icons';
+import { SplitSquareHorizontal, UsersRound, UserPlus, ArrowUpRight, ArrowDownLeft, Settings as Gear, Download, ChartPie } from '../../ui/icons';
 import { useTheme, type, space } from '../../ui/theme';
 import { Hero, Stat, QuickAction, Section, Card, Empty, Logo, Row, IconButton, Money, Progress, Skeleton, ErrorState, GroupIcon, Signed, headerTop } from '../../ui/kit';
 import { TxnRow, GroupCard, ListCard } from '../../ui/rows';
@@ -10,9 +10,7 @@ import { useData } from '../../state/useData';
 import { useSettings } from '../../state/settings';
 import { dashboard, listHistory, listSpends, spendIn } from '../../db/repo';
 import { periodOf, today } from '../../core/id';
-import { sum } from '../../core/money';
-import { ChartPie } from '../../ui/icons';
-import { formatMoney } from '../../core/money';
+import { sum, formatMoney } from '../../core/money';
 
 const greet = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 

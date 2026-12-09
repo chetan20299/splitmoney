@@ -83,7 +83,7 @@ function App() {
     document.documentElement.setAttribute('data-bg', c.dark ? 'dark' : 'light');
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', c.bg);
     try { localStorage.setItem('sm-bg', c.bg); } catch {} // next launch paints this colour on the first frame
-  }, [c.bg]);
+  }, [c.bg, c.dark]);
 
   // Get the PDF engine and fonts ready while the user is idle, so reports open instantly.
   useEffect(() => { const t = setTimeout(() => (window.requestIdleCallback ?? setTimeout)(() => warmPdf()), 2500); return () => clearTimeout(t); }, []);

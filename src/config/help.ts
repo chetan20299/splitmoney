@@ -40,8 +40,11 @@ export const HELP: HelpTopic[] = [
   {
     id: 'exchange', title: 'Currency exchange notes',
     body: ['On a trip, note every currency exchange to remember the rate you got: group ⋯ → Currency exchange note. Enter what you gave and what you got, where (location), who, and the date.',
-      'These notes are for reference only: they are never counted in group totals or balances. Add what you spend with that cash as normal expenses in whatever currency you paid.'],
-    examples: ['₹50,000 → $600 at Mumbai airport → 1 USD = ₹83.33.', '$200 → ₫5,000,000 in Hanoi → 1 USD = ₫25,000.'],
+      'These notes are for reference only: they are never counted in group totals or balances. Add what you spend with that cash as normal expenses in whatever currency you paid.',
+      'Chains work too: INR → USD, then USD → VND. SplitMoney works out what one dong really cost you in rupees (several exchanges are averaged). When you add an expense in that currency, tap “Use your exchange rate” so the group shares the true cost instead of the market rate.',
+      'The group PDF shows “How your money was converted”: the route, what you got, what it cost, your rate and today’s market rate.'],
+    examples: ['₹50,000 → $600 at Mumbai airport → 1 USD = ₹83.33.', '$200 → ₫5,000,000 in Hanoi → 1 USD = ₫25,000.',
+      'Both together: ₫5,000,000 cost $200 = ₹16,667 → your rate 1 VND = ₹0.00333. A ₫1,000,000 hotel bill is then recorded as ₹3,333.'],
   },
   {
     id: 'spends', title: 'My Spends',
@@ -108,7 +111,9 @@ export const HELP: HelpTopic[] = [
   {
     id: 'reports', title: 'PDF reports & filters',
     body: ['Settings → PDF reports: group report, person statement, lending, borrowing, monthly and complete statement. Each opens a preview, then share (WhatsApp, Mail…) or download.',
-      'In a group, Expenses → filter by date, type, category, payment method or member, then “PDF of these results”.',
+      'In a group, Expenses → filter by date, type, currency paid in, category, payment method or member, then “PDF of these results”.',
+      'Group ⋯ → Group report (PDF) lets you choose: the whole group or one member, the currency to show amounts in (group currency or any other at today’s rate), and which currencies to include (e.g. only VND entries, or only the group currency).',
+      'Entries paid in another currency show the original amount and rate in a “Paid in” column, and “Spending by currency” sums each currency.',
       'Colours: green = to receive, red = to pay, blue = settled, orange = pending.'],
   },
   {

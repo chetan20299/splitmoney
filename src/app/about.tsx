@@ -51,7 +51,7 @@ export default function About() {
       </Section>
       <Section title="Credits">
         <Card>
-          <T v="caption" color={c.sub}>Built with React Native, Expo, SQLite, Zustand, Zod, Reanimated, Lucide icons and the audited @noble cryptography libraries.</T>
+          <T v="caption" color={c.sub}>A web app (PWA) built with React, TypeScript, Zustand, Zod, jsPDF, PDF.js, Lucide icons and the audited @noble cryptography libraries.</T>
           <Row style={{ marginTop: space.md }} gap={6}><Heart size={14} color={c.red} /><T v="caption" color={c.sub}>Designed and developed by {BRAND.createdBy}.</T></Row>
         </Card>
       </Section>

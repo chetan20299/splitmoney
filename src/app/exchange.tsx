@@ -50,7 +50,7 @@ export default function ExchangeNote() {
         <CurrencyButton value={fromCur} onChange={setFromCur} label="Gave currency" />
         <View style={{ alignItems: 'center', paddingVertical: space.sm }}><ArrowDown size={22} color={c.primary} /></View>
         <AmountInput value={toAmt} onChange={setToAmt} currency={toCur} label="Got" />
-        <CurrencyButton value={toCur} onChange={setToCur} label="Got currency" />
+        <CurrencyButton value={toCur} onChange={setToCur} label="Got currency" base={fromCur} />
         {fromCur === toCur && <T v="caption" color={c.red} center style={{ marginTop: 8 }}>Choose two different currencies</T>}
         {rate && fromCur !== toCur && (
           <View style={{ borderRadius: radius.md, backgroundColor: c.primarySoft, padding: space.md, gap: 4, marginTop: space.md }}>

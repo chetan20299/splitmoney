@@ -16,8 +16,8 @@ function csvFor(groupId?: string) {
     const g = R.getGroup(t.group_id)!;
     return { ...t, grp: g.name, currency: g.currency, shares: t.shr.map((s) => `${R.getPerson(s.personId)?.name ?? '?'} paid ${s.paid} owes ${s.owed}`).join('; ') || null };
   });
-  const out: (string | number | null)[][] = [['Date', 'Group', 'Type', 'Description', 'Amount', 'Currency', 'Status', 'Participants (paise)', 'ID']];
-  for (const r of rows) out.push([r.date, r.grp, r.kind, r.description, toInput(r.amount), r.currency, r.status, r.shares, r.id]);
+  const out: (string | number | null)[][] = [['Date', 'Group', 'Type', 'Description', 'Amount', 'Currency', 'Paid in', 'Original amount', 'Rate', 'Status', 'Participants (paise)', 'ID']];
+  for (const r of rows) out.push([r.date, r.grp, r.kind, r.description, toInput(r.amount), r.currency, r.fx?.currency ?? r.currency, toInput(r.fx ? r.fx.amount + (r.fx.fee ?? 0) : r.amount), r.fx?.rate ?? 1, r.status, r.shares, r.id]);
   if (!groupId) {
     out.push([], ['Personal ledger'], ['Date', 'Person', 'Direction', 'Type', 'Amount', 'Repaid', 'Outstanding', 'Due date', 'ID']);
     for (const l of R.listLoans()) out.push([l.date, l.person_name, l.direction === 'out' ? 'given' : 'received', l.type, toInput(l.amount), toInput(l.repaid), toInput(l.outstanding), l.due_date, l.id]);

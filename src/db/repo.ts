@@ -550,11 +550,12 @@ export type HistoryRow = {
   status: 'settled' | 'pending' | 'cancelled' | 'overdue'; ctx: string; group_id: string | null; person_id: string | null;
   color: string | null; my_net: number; direction: string | null; currency: string | null;
   category: string | null; method: string | null; orig?: string | null; // orig: amount as entered in another currency
+  paid_cur?: string | null; // currency it was actually paid in (group currency when not converted)
 };
 export type HistoryFilter = {
   groupId?: string; personId?: string; from?: string; to?: string; min?: number; max?: number;
   types?: string[]; status?: 'settled' | 'pending'; source?: 'group' | 'personal'; direction?: 'out' | 'in'; q?: string;
-  categories?: string[]; methods?: string[];
+  categories?: string[]; methods?: string[]; currencies?: string[]; // currencies: paid-in currency
 };
 
 /** Every timeline row, newest first. Cached until the next write (or the day changes: overdue status). */
@@ -572,7 +573,7 @@ function historyRows() {
       status: t.status === 'cancelled' ? 'cancelled' : t.kind === 'settlement' ? 'settled' : pending ? 'pending' : 'settled',
       ctx: g.name, group_id: t.group_id, person_id: null, color: g.color,
       my_net: sum(t.shr.filter((s) => s.personId === self).map((s) => signed(t.kind, s))), direction: null, currency: g.currency,
-      category: t.kind === 'settlement' ? null : t.category, method: t.payment_method, orig: t.fx ? formatMoney(t.fx.amount + (t.fx.fee ?? 0), t.fx.currency) : null,
+      category: t.kind === 'settlement' ? null : t.category, method: t.payment_method, orig: t.fx ? formatMoney(t.fx.amount + (t.fx.fee ?? 0), t.fx.currency) : null, paid_cur: t.fx?.currency ?? g.currency,
     });
   }
   const loans = new Map<string, Loan>();
@@ -610,6 +611,7 @@ export function listHistory(f: HistoryFilter = {}, limit = 50, offset = 0): Hist
   const types = f.types?.length ? new Set(f.types) : null;
   const cats = f.categories?.length ? new Set(f.categories) : null;
   const methods = f.methods?.length ? new Set(f.methods) : null;
+  const curs = f.currencies?.length ? new Set(f.currencies) : null;
   const ok = (r: HistoryRow) => {
     if (r.src === 'txn' ? f.source === 'personal' || f.direction : f.source === 'group' || f.groupId) return false;
     if (f.groupId && r.group_id !== f.groupId) return false;
@@ -621,6 +623,7 @@ export function listHistory(f: HistoryFilter = {}, limit = 50, offset = 0): Hist
     if (types && !types.has(r.type)) return false;
     if (cats && !cats.has(r.category ?? '')) return false;
     if (methods && !methods.has(r.method ?? '')) return false;
+    if (curs && !curs.has(r.paid_cur ?? r.currency ?? '')) return false;
     if (f.status === 'settled' && r.status !== 'settled') return false;
     if (f.status === 'pending' && r.status !== 'pending' && r.status !== 'overdue') return false;
     if (f.direction && r.direction !== f.direction) return false;
@@ -721,3 +724,38 @@ export function saveExchange(x: { id?: string; groupId: string; date: string; fr
 export const deleteExchange = (id: string) => del('exchanges', id);
 /** What you got per unit given: ₹50,000 → $600 = 0.012 USD per INR (and 83.33 INR per USD). */
 export const exchangeRate = (x: Pick<Exchange, 'from_amt' | 'to_amt'>) => x.to_amt / x.from_amt;
+
+export type ExchangeCost = { rate: number; path: string[]; got: number; cost: number };
+/**
+ * What one unit of each currency really cost in the group currency, from the group's exchange notes.
+ * Follows chains (INR → USD → VND: the VND cost is the INR spent on the USD that bought it) and averages
+ * several exchanges into the same currency by amount. Notes recorded into the group currency are ignored.
+ * ponytail: one weighted average per currency (no FIFO lots); fine for trip-sized notes.
+ */
+export function exchangeCosts(groupId: string): Map<string, ExchangeCost> {
+  const g = getGroup(groupId);
+  const out = new Map<string, ExchangeCost>();
+  if (!g) return out;
+  const xs = listExchanges(groupId).reverse(); // oldest first
+  out.set(g.currency, { rate: 1, path: [g.currency], got: 0, cost: 0 });
+  const done = new Set<string>();
+  for (let more = true; more;) { // repeat: a later note can unlock an earlier one (USD→VND noted before INR→USD)
+    more = false;
+    for (const x of xs) {
+      const a = out.get(x.from_cur);
+      if (done.has(x.id) || !a || x.to_cur === g.currency) continue;
+      done.add(x.id); more = true;
+      const prev = out.get(x.to_cur), got = (prev?.got ?? 0) + x.to_amt, cost = (prev?.cost ?? 0) + x.from_amt * a.rate;
+      out.set(x.to_cur, { rate: cost / got, path: prev && prev.path.length <= a.path.length + 1 ? prev.path : [...a.path, x.to_cur], got, cost });
+    }
+  }
+  out.delete(g.currency);
+  return out;
+}
+/** Currencies entries of a group were paid in (group currency first). */
+export function groupCurrencies(groupId: string): string[] {
+  const g = getGroup(groupId);
+  if (!g) return [];
+  const s = new Set(groupTxns(groupId).map((t) => t.fx?.currency ?? g.currency));
+  return [g.currency, ...[...s].filter((k) => k !== g.currency).sort()];
+}

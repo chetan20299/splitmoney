@@ -97,7 +97,7 @@ export default function Remind() {
       </Section>
 
       <Section title="Message" action={edited != null ? 'Reset' : undefined} onAction={() => setEdited(null)}>
-        <Field label="Edit before sending" value={text} onChangeText={setEdited} multiline maxLength={2000} />
+        <Field label="Edit before sending" value={text} onChangeText={setEdited} multiline maxLength={2000} style={{ minHeight: 240, maxHeight: 420 }} />
         {!person.phone && <T v="caption" color={c.sub}>No mobile number saved for {person.name}, so WhatsApp will ask you to pick the chat. Add one in People.</T>}
         {data.toMe && !useSettings.getState().payUpi && !useSettings.getState().payPhone && (
           <Text style={[type.caption, { color: c.primary, fontWeight: '700' }]} onPress={() => router.push('/settings')}>Tip: add your UPI ID in Settings → Receive payments so it’s included.</Text>

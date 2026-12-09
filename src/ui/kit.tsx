@@ -3,13 +3,15 @@ import {
   View, Text, Pressable, TextInput, ScrollView, Modal, ActivityIndicator, StyleSheet,
   TextInputProps, ViewStyle, Image, useWindowDimensions } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { FadeIn, FadeInDown, useSharedValue, useAnimatedStyle, withRepeat, withTiming, withSpring, withSequence, ZoomIn, FadeOut, SlideInDown } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInDown, useSharedValue, useAnimatedStyle, withRepeat, withTiming, withSpring, ZoomIn, FadeOut, SlideInDown } from 'react-native-reanimated';
 import { router } from 'expo-router';
 import Svg, { Circle, Rect } from 'react-native-svg';
 import { Logo } from './logo';
 import {
   ChevronLeft, Check, Users, Plane, Home, Briefcase, Building2, ShoppingBag, User, Sparkles, Utensils, Car, Heart, PartyPopper, GraduationCap, Calendar,
   ArrowDownLeft, ArrowUpRight, Handshake, RotateCcw, SlidersHorizontal, Receipt, Ban, ChevronRight, X, Info,
+  Gift, Dumbbell, Bike, Bus, TrainFront, Mountain, Tent, TreePalm, Coffee, Pizza, Beer, Music, Gamepad2, Film, Camera, Dog, Baby, Cake,
+  Trophy, BookOpen, Wallet, PiggyBank, Stethoscope, Wrench, Ship, Fuel, Hotel, Shirt,
 } from './icons';
 import { helpTopic } from '../config/help';
 import { Interest, InterestPeriod, PERIOD_LABEL } from '../core/interest';
@@ -17,7 +19,6 @@ import { useTheme, type, space, radius, shadow } from './theme';
 import { formatMoney, parseAmount, toInput, currencySymbol } from '../core/money';
 import { fmtDate, useSettings } from '../state/settings';
 import { create } from 'zustand';
-import { toYmd } from '../core/id';
 import { UserError, PAYMENT_METHODS } from '../db/repo';
 import { ImportError } from '../core/exchange';
 import { isIOS } from '../services/files';
@@ -26,6 +27,11 @@ import { isIOS } from '../services/files';
 export const GROUP_ICONS: Record<string, any> = {
   users: Users, plane: Plane, home: Home, briefcase: Briefcase, office: Building2, shopping: ShoppingBag, user: User,
   sparkles: Sparkles, food: Utensils, car: Car, heart: Heart, party: PartyPopper, study: GraduationCap,
+  // Added later: keys are stored on groups, so only ever append (older apps fall back to the people icon).
+  hotel: Hotel, bus: Bus, train: TrainFront, ship: Ship, bike: Bike, fuel: Fuel, mountain: Mountain, tent: Tent, beach: TreePalm,
+  coffee: Coffee, pizza: Pizza, drinks: Beer, cake: Cake, gift: Gift, music: Music, games: Gamepad2, movie: Film, camera: Camera,
+  sports: Dumbbell, trophy: Trophy, books: BookOpen, baby: Baby, pet: Dog, health: Stethoscope, repair: Wrench, clothes: Shirt,
+  wallet: Wallet, savings: PiggyBank,
 };
 export const GroupIcon = ({ name, color, size = 22 }: { name: string; color: string; size?: number }) => {
   const I = GROUP_ICONS[name] ?? Users;
@@ -50,7 +56,7 @@ export function ToastHost() {
     if (!msg) return;
     const t = setTimeout(hide, 2200);
     return () => clearTimeout(t);
-  }, [n]);
+  }, [n, msg, hide]);
   if (!msg) return null;
   return (
     <Animated.View key={n} entering={SlideInDown.springify().damping(18)} exiting={FadeOut} pointerEvents="none"
@@ -254,7 +260,7 @@ export function Field({ label, error, hint, ...p }: TextInputProps & { label: st
       <Text style={[type.caption, { color: c.sub, fontWeight: '600' }]}>{label}</Text>
       <TextInput placeholderTextColor={c.faint} {...p} accessibilityLabel={label}
         onFocus={(e) => { setFocus(true); p.onFocus?.(e); }} onBlur={(e) => { setFocus(false); p.onBlur?.(e); }}
-        style={[st.input, type.body, { color: c.text, backgroundColor: c.card, borderColor: error ? c.red : focus ? c.primary : c.border }, p.multiline && { minHeight: 84, textAlignVertical: 'top', paddingTop: 12 }, p.style]} />
+        style={[st.input, type.body, { color: c.text, backgroundColor: c.card, borderColor: error ? c.red : focus ? c.primary : c.border }, p.multiline && { minHeight: 120, maxHeight: 300, textAlignVertical: 'top', paddingTop: 12, lineHeight: 22 }, p.style]} />
       {!!error && <Text style={[type.caption, { color: c.red }]}>{error}</Text>}
       {!error && !!hint && <Text style={[type.caption, { color: c.faint }]}>{hint}</Text>}
     </View>
@@ -356,7 +362,7 @@ export function MethodChips({ value, onChange, label = 'Paid with' }: { value: s
 export function Toggle({ label, value, onChange, sub }: { label: string; value: boolean; onChange: (v: boolean) => void; sub?: string }) {
   const c = useTheme();
   const x = useSharedValue(value ? 1 : 0);
-  useEffect(() => { x.value = withTiming(value ? 1 : 0, { duration: 160 }); }, [value]);
+  useEffect(() => { x.value = withTiming(value ? 1 : 0, { duration: 160 }); }, [value, x]);
   const knob = useAnimatedStyle(() => ({ transform: [{ translateX: x.value * 20 }] }));
   return (
     <Pressable onPress={() => { tap(); onChange(!value); }} style={[st.row, { gap: space.md, paddingVertical: 6 }]} accessibilityRole="switch" accessibilityState={{ checked: value }} accessibilityLabel={label}>
@@ -486,7 +492,7 @@ export function Badge({ status, label }: { status: Status; label?: string }) {
 export function Progress({ value, color }: { value: number; color?: string }) {
   const c = useTheme();
   const w = useSharedValue(0);
-  useEffect(() => { w.value = withTiming(Math.max(0, Math.min(1, value)), { duration: 600 }); }, [value]);
+  useEffect(() => { w.value = withTiming(Math.max(0, Math.min(1, value)), { duration: 600 }); }, [value, w]);
   const a = useAnimatedStyle(() => ({ width: `${w.value * 100}%` }));
   return <View style={{ height: 8, borderRadius: 4, backgroundColor: c.cardAlt, overflow: 'hidden' }} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(value * 100) }}><Animated.View style={[{ height: 8, borderRadius: 4, backgroundColor: color ?? c.green }, a]} /></View>;
 }
@@ -536,11 +542,11 @@ export const Divider = () => { const c = useTheme(); return <View style={{ heigh
 export function TxnIcon({ type: t, status, myNet, color }: { type: string; status: string; myNet: number; color?: string | null }) {
   const c = useTheme();
   let Ico: any = Receipt, fg = color ?? c.primary;
-  if (status === 'cancelled') (Ico = Ban), (fg = c.sub);
-  else if (t === 'settlement' || t === 'repayment') (Ico = Handshake), (fg = c.blue);
-  else if (t === 'refund') (Ico = RotateCcw), (fg = c.green);
-  else if (t === 'adjustment') (Ico = SlidersHorizontal), (fg = c.sub);
-  else if (['lend', 'advance', 'debit', 'borrow', 'credit', 'custom'].includes(t)) (Ico = myNet >= 0 ? ArrowUpRight : ArrowDownLeft), (fg = myNet >= 0 ? c.green : c.red);
+  if (status === 'cancelled') { Ico = Ban; fg = c.sub; }
+  else if (t === 'settlement' || t === 'repayment') { Ico = Handshake; fg = c.blue; }
+  else if (t === 'refund') { Ico = RotateCcw; fg = c.green; }
+  else if (t === 'adjustment') { Ico = SlidersHorizontal; fg = c.sub; }
+  else if (['lend', 'advance', 'debit', 'borrow', 'credit', 'custom'].includes(t)) { Ico = myNet >= 0 ? ArrowUpRight : ArrowDownLeft; fg = myNet >= 0 ? c.green : c.red; }
   return <View style={[st.rowIcon, { backgroundColor: fg + (c.dark ? '2A' : '18'), width: 44, height: 44, borderRadius: 14 }]}><Ico size={20} color={fg} /></View>;
 }
 
@@ -576,7 +582,7 @@ export function Loader({ label }: { label?: string }) {
 export function Skeleton({ h = 72 }: { h?: number }) {
   const c = useTheme();
   const o = useSharedValue(0.5);
-  useEffect(() => { o.value = withRepeat(withTiming(1, { duration: 700 }), -1, true); }, []);
+  useEffect(() => { o.value = withRepeat(withTiming(1, { duration: 700 }), -1, true); }, [o]);
   const a = useAnimatedStyle(() => ({ opacity: o.value }));
   return <Animated.View style={[{ height: h, borderRadius: radius.lg, backgroundColor: c.cardAlt }, a]} />;
 }
@@ -587,20 +593,36 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
 
 /* ---------------- sheet ---------------- */
 /** Bottom sheet. Never taller than the screen: the body scrolls and `footer` (actions) stays pinned and reachable. */
-export function Sheet({ visible, onClose, title, children, footer }: { visible: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
+/** Height the on-screen keyboard covers. iOS Safari lays the keyboard over the page instead of resizing it. */
+function useKeyboardInset() {
+  const [kb, setKb] = useState(0);
+  useEffect(() => {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!vv) return;
+    const on = () => setKb(Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)));
+    vv.addEventListener('resize', on); vv.addEventListener('scroll', on); on();
+    return () => { vv.removeEventListener('resize', on); vv.removeEventListener('scroll', on); };
+  }, []);
+  return kb;
+}
+
+/** Bottom sheet. `tall` keeps a fixed height (lists that filter as you type); `sticky` pins the first child (a search box). */
+export function Sheet({ visible, onClose, title, children, footer, tall, sticky }: { visible: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; tall?: boolean; sticky?: boolean }) {
   const c = useTheme();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
+  const kb = useKeyboardInset();
+  const maxH = kb > 0 ? height - kb - insets.top - 12 : Math.round(height * 0.88) - insets.top;
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <Pressable style={{ flex: 1, minHeight: insets.top + 24, backgroundColor: 'rgba(2,6,23,0.45)' }} onPress={onClose} accessibilityLabel="Close" />
-      <View style={{ backgroundColor: c.bg, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, paddingBottom: insets.bottom + (footer ? 0 : space.lg), maxHeight: Math.round(height * 0.88) - insets.top }}>
+      <View style={{ backgroundColor: c.bg, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, paddingBottom: kb > 0 ? space.sm : insets.bottom + (footer ? 0 : space.lg), marginBottom: kb, [tall ? 'height' : 'maxHeight']: maxH }}>
         <View style={{ alignItems: 'center', paddingTop: 10 }}><View style={{ width: 40, height: 5, borderRadius: 3, backgroundColor: c.border }} /></View>
         <View style={[st.row, { paddingLeft: space.xl, paddingRight: space.md, paddingTop: space.xs, gap: space.sm }]}>
           <Text style={[type.heading, { color: c.text, flex: 1 }]} numberOfLines={1}>{title}</Text>
           <IconButton icon={<X size={20} color={c.sub} />} onPress={onClose} label="Close sheet" />
         </View>
-        <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ padding: space.xl, paddingTop: space.md, gap: space.lg }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+        <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ padding: space.xl, paddingTop: space.md, gap: space.lg }} keyboardShouldPersistTaps="handled" stickyHeaderIndices={sticky ? [0] : undefined}>{children}</ScrollView>
         {footer && <View style={{ paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.lg, borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border }}>{footer}</View>}
       </View>
     </Modal>

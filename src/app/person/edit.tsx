@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, Pressable } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { Camera } from '../../ui/icons';
 import { useTheme, space } from '../../ui/theme';
 import { Screen, Field, Button, Avatar, act, showError, T, goBack } from '../../ui/kit';

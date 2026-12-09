@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text, Pressable } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { ArrowDown } from '../ui/icons';
 import { useTheme, type } from '../ui/theme';
 import { Screen, Card, DateField, Chip, Field, Button, Avatar, Row, act, T, PickerSheet, goBack, MethodChips, Toggle, InfoButton } from '../ui/kit';
@@ -75,7 +75,7 @@ export default function Settle() {
         {from === to && <Text style={[type.caption, { color: c.red, textAlign: 'center', marginTop: 8 }]}>Choose two different people</Text>}
       </Card>
       <Card>
-        <CurrencyAmount m={money} />
+        <CurrencyAmount m={money} groupId={groupId} />
         {owes > 0 && (
           <Row style={{ justifyContent: 'center' }}>
             <Chip label={`Full amount ${formatMoney(owes, cur)}`} selected={amount === owes} onPress={() => setAmount(owes)} />

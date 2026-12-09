@@ -15,7 +15,7 @@ const KIND: Record<string, string> = {
 export function TxnRow({ r }: { r: HistoryRow }) {
   const c = useTheme();
   const cur = r.currency ?? useSettings.getState().currency;
-  const open = () => { tap(); r.src === 'txn' ? router.push(`/txn/${r.id}`) : r.src === 'loan' ? router.push(`/loan/${r.id}`) : router.push(`/loan/${loanOfPayment(r.id)}`); };
+  const open = () => { tap(); router.push(r.src === 'txn' ? `/txn/${r.id}` : r.src === 'loan' ? `/loan/${r.id}` : `/loan/${loanOfPayment(r.id)}`); };
   const isSettle = r.type === 'settlement' || r.src === 'payment';
   const amtColor = r.status === 'cancelled' ? c.faint : isSettle ? c.blue : r.my_net > 0 ? c.green : r.my_net < 0 ? c.red : c.text;
   const mine = r.src === 'txn' && r.status !== 'cancelled' && !isSettle && r.my_net !== 0

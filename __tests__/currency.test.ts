@@ -103,3 +103,28 @@ describe('entries in another currency, fees, spends, exchange notes', () => {
     expect(await parsePackage(JSON.stringify(pkg))).not.toBe('needs-password');
   });
 });
+
+describe('exchange chains & currency filter', () => {
+  test('INR → USD → VND gives the real INR cost of a dong; filters by paid-in currency', () => {
+    freshDb();
+    const me = R.savePerson({ name: 'Me', is_self: true }), b = R.savePerson({ name: 'B' });
+    const g = R.saveGroup({ name: 'Trip', category: 'travel', icon: 'plane', color: '#2563EB', currency: 'INR', memberIds: [me, b] });
+    // Noted out of order: USD→VND first, then the INR→USD that funded it.
+    R.saveExchange({ groupId: g, date: today, fromCur: 'USD', fromAmt: 10000, toCur: 'VND', toAmt: 250000000 }); // $100 → ₫2,500,000
+    R.saveExchange({ groupId: g, date: today, fromCur: 'INR', fromAmt: 850000, toCur: 'USD', toAmt: 10000 }); // ₹8,500 → $100
+    const k = R.exchangeCosts(g);
+    expect(k.get('USD')!.rate).toBeCloseTo(85);
+    expect(k.get('VND')!.rate).toBeCloseTo(0.0034); // ₹8,500 / ₫2,500,000
+    expect(k.get('VND')!.path).toEqual(['INR', 'USD', 'VND']);
+    // A second, dearer USD buy averages in.
+    R.saveExchange({ groupId: g, date: today, fromCur: 'INR', fromAmt: 900000, toCur: 'USD', toAmt: 10000 });
+    expect(R.exchangeCosts(g).get('USD')!.rate).toBeCloseTo(87.5);
+
+    const sh = (amt: number) => buildShares([{ personId: me, amount: amt }], computeSplit(amt, 'equal', eq([me, b])));
+    R.saveTxn({ groupId: g, kind: 'expense', description: 'Hotel', amount: 340000, splitMode: 'equal', date: today, shares: sh(340000), fx: { currency: 'VND', amount: 100000000, rate: 0.0034 } }, { isNew: true });
+    R.saveTxn({ groupId: g, kind: 'expense', description: 'Cab home', amount: 50000, splitMode: 'equal', date: today, shares: sh(50000) }, { isNew: true });
+    expect(R.groupCurrencies(g)).toEqual(['INR', 'VND']);
+    expect(R.listHistory({ groupId: g, currencies: ['VND'] }).map((r) => r.description)).toEqual(['Hotel']);
+    expect(R.listHistory({ groupId: g, currencies: ['INR'] }).map((r) => r.description)).toEqual(['Cab home']);
+  });
+});

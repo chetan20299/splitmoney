@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { View, Text, ScrollView } from 'react-native';
 import { router } from 'expo-router';
 import Animated, { ZoomIn, FadeInDown } from 'react-native-reanimated';
 import { Bluetooth, FolderOpen, Check, AlertTriangle, Lock } from '../ui/icons';
 import { useTheme, type, space } from '../ui/theme';
-import { Screen, Card, Row, Button, Chip, Section, Field, Avatar, Loader, act, showError, Divider, GroupIcon, T, Empty, goBack } from '../ui/kit';
+import { Screen, Card, Row, Button, Chip, Section, Field, Avatar, Loader, act, Divider, GroupIcon, T, Empty, goBack } from '../ui/kit';
 import { pickBackupFile, isAndroid } from '../services/files';
 import { parsePackage, ImportError } from '../core/exchange';
 import { planImport, applyImport, defaultDecisions, ImportPlan, Decisions, ImportResult, GroupMode } from '../db/transfer';

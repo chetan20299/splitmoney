@@ -179,7 +179,7 @@ export default function ExpenseScreen() {
 
       <Step n={editing ? 1 : 2} title="Amount & details">
         <Card>
-          <CurrencyAmount m={money} autoFocus={!editing} label={outside ? 'Total bill (everyone)' : 'Amount'} />
+          <CurrencyAmount m={money} autoFocus={!editing} label={outside ? 'Total bill (everyone)' : 'Amount'} groupId={groupId ?? undefined} />
           {/* Always offered, off by default: most bills are only the group's. */}
           {(
             <View style={{ gap: space.md, marginBottom: space.md }}>

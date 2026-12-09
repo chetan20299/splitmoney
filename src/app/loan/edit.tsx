@@ -48,7 +48,7 @@ export default function LoanEdit() {
     if (!personId || !amount) return;
     const ok = act(() => R.saveLoan({ id, personId, type, direction, label: type === 'custom' ? label : null, amount, date, dueDate: due, description, notes, paymentMethod: method, interest, fx: money.fx() }, { isNew: !ex }),
       ex ? 'Record updated' : direction === 'out' ? 'Money given recorded' : 'Money received recorded');
-    if (ok) ex ? goBack() : router.replace(`/loan/${id}`);
+    if (ok) { if (ex) goBack(); else router.replace(`/loan/${id}`); }
   };
 
   return (
