@@ -60,8 +60,7 @@ export default function SpendsScreen() {
 
   return (
     <Screen title="My Spends" back={false} large
-      right={<InfoButton topic="spends" />}
-      footer={<Button title="Add spend" icon={<Plus size={18} color="#fff" />} onPress={() => router.push('/spend')} />}>
+      right={<InfoButton topic="spends" />}>
       <Segmented value={view} onChange={(v) => { setView(v); setOffset(0); setCat(null); setShown(40); }} options={[{ value: 'day', label: 'Daily' }, { value: 'week', label: 'Weekly' }, { value: 'month', label: 'Monthly' }]} />
 
       <Hero from="#3B0764" to="#7C3AED">
@@ -81,9 +80,10 @@ export default function SpendsScreen() {
           {items.length} entr{items.length === 1 ? 'y' : 'ies'}{change != null && total ? ` · ${change === 0 ? 'same as' : `${Math.abs(change)}% ${change > 0 ? 'more than' : 'less than'}`} last ${period}` : ''}
         </Text>
       </Hero>
+      <Button title="Add spend" icon={<Plus size={18} color="#fff" />} onPress={() => router.push('/spend')} />
 
       {items.length === 0 ? (
-        <Empty art="wallet" title={`Nothing spent ${view === 'day' ? 'this day' : `this ${period}`}`} body="Track your own day-to-day spending here: food, fuel, shopping, bills. It stays separate from groups and Personal." cta="Add spend" onCta={() => router.push('/spend')} />
+        <Empty art="wallet" title={`Nothing spent ${view === 'day' ? 'this day' : `this ${period}`}`} body="Track your own day-to-day spending here: food, fuel, shopping, bills. It stays separate from groups and Personal." />
       ) : (
         <>
           {view !== 'day' && (
