@@ -3,10 +3,12 @@ import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Check, UserPlus } from '../../ui/icons';
 import { useTheme, type, space, GROUP_COLORS, radius } from '../../ui/theme';
-import { Screen, Field, Button, Chip, Section, GroupIcon, GROUP_ICONS, Avatar, act, Row, Card, T, goBack } from '../../ui/kit';
+import { Screen, Field, Button, Chip, Section, GroupIcon, GROUP_ICONS, Avatar, act, Row, Card, T, goBack, InterestFields } from '../../ui/kit';
 import { getGroup, groupMembers, listPeople, saveGroup, savePerson, getSelf } from '../../db/repo';
 import { useSettings } from '../../state/settings';
-import { CURRENCIES } from '../../core/money';
+import { CurrencyButton } from '../../ui/currency';
+import { today } from '../../core/id';
+import type { Interest } from '../../core/interest';
 
 const CATS = [
   { id: 'friends', label: 'Friends', icon: 'users', color: '#2563EB' }, { id: 'family', label: 'Family', icon: 'home', color: '#059669' },
@@ -28,6 +30,7 @@ export default function GroupEdit() {
   const [currency, setCurrency] = useState(existing?.currency ?? defCur);
   const [people, setPeople] = useState(listPeople());
   const [members, setMembers] = useState<string[]>(() => (id ? groupMembers(id).map((m) => m.id) : [getSelf()?.id].filter(Boolean) as string[]));
+  const [interest, setInterest] = useState<Interest | null>(existing?.interest ?? null);
   const [newName, setNewName] = useState('');
   const [err, setErr] = useState<string | null>(null);
 
@@ -43,7 +46,7 @@ export default function GroupEdit() {
   };
   const save = () => {
     if (!name.trim()) return setErr('Give your group a name');
-    const gid = act(() => saveGroup({ id, name, description, category, icon, color, currency, memberIds: members }), existing ? 'Group updated' : 'Group created');
+    const gid = act(() => saveGroup({ id, name, description, category, icon, color, currency, memberIds: members, interest }), existing ? 'Group updated' : 'Group created');
     if (!gid) return;
     useSettings.getState().set('lastGroupId', gid);
     if (hint === 'expense') router.replace({ pathname: '/expense', params: { groupId: gid } });
@@ -114,10 +117,12 @@ export default function GroupEdit() {
 
       <Section title="Details">
         <Field label="Description (optional)" placeholder="What's this group for?" value={description ?? ''} onChangeText={setDescription} multiline maxLength={500} />
-        <Text style={[type.caption, { color: c.sub, fontWeight: '600' }]}>Currency</Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {Object.keys(CURRENCIES).map((k) => <Chip key={k} label={k} selected={currency === k} onPress={() => setCurrency(k)} />)}
-        </View>
+        <Text style={[type.caption, { color: c.sub, fontWeight: '600' }]}>Group currency</Text>
+        <CurrencyButton value={currency} onChange={setCurrency} label="Group currency" />
+        <T v="caption" color={c.faint}>Balances and totals are kept in this currency. Expenses paid in any other currency are converted at that day’s rate.{existing ? ' Changing it does not convert entries already added.' : ''}</T>
+      </Section>
+      <Section title="Interest">
+        <Card><InterestFields value={interest} onChange={setInterest} defaultFrom={today()} sub="Off. Turn on to charge interest on what members owe." /></Card>
       </Section>
       <View style={{ height: radius.sm }} />
     </Screen>

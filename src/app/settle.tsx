@@ -3,10 +3,11 @@ import { View, Text, Pressable } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { ArrowDown } from '../ui/icons';
 import { useTheme, type } from '../ui/theme';
-import { Screen, Card, AmountInput, DateField, Chip, Field, Button, Avatar, Row, act, T, PickerSheet, goBack, MethodChips } from '../ui/kit';
+import { Screen, Card, DateField, Chip, Field, Button, Avatar, Row, act, T, PickerSheet, goBack, MethodChips, Toggle, InfoButton } from '../ui/kit';
 import * as R from '../db/repo';
 import { formatMoney } from '../core/money';
 import { newId, today } from '../core/id';
+import { CurrencyAmount, useMoneyIn } from '../ui/currency';
 
 
 function Person({ name, label, onPress }: { name: string; label: string; onPress: () => void }) {
@@ -34,23 +35,30 @@ export default function Settle() {
   const debtors = members.filter((m) => (bal[m.id] ?? 0) < 0);
   const [from, setFrom] = useState(editShares.find((s) => s.paid > 0)?.personId ?? p.from ?? (self && bal[self.id] < 0 ? self.id : debtors[0]?.id ?? members[0]?.id));
   const [to, setTo] = useState(editShares.find((s) => s.owed > 0)?.personId ?? p.to ?? members.find((m) => m.id !== from && (bal[m.id] ?? 0) > 0)?.id ?? members.find((m) => m.id !== from)?.id);
-  const [amount, setAmount] = useState<number | null>(editing?.amount ?? (p.amount ? Number(p.amount) : null));
+  const money = useMoneyIn(group?.currency ?? 'INR', editing ? { amount: editing.amount, fx: editing.fx } : p.amount ? { amount: Number(p.amount) } : undefined, groupId);
+  const amount = money.converted;
+  const setAmount = (v: number) => { money.setCurrency(money.target); money.setAmount(v); }; // quick chips are in the group's currency
   const [date, setDate] = useState(editing?.date ?? today());
   const [method, setMethod] = useState<string | null>(editing?.payment_method ?? null);
   const [notes, setNotes] = useState(editing?.notes ?? '');
   const [pick, setPick] = useState<'from' | 'to' | null>(null);
   const [id] = useState(p.id ?? newId());
+  const unpaid = useMemo(() => (editing ? {} : R.groupInterest(groupId)), [groupId, editing]);
+  const [withInterest, setWithInterest] = useState(true);
   const name = (pid?: string) => (pid === self?.id ? 'You' : members.find((m) => m.id === pid)?.name ?? 'Select');
   const cur = group?.currency;
 
   const owes = from && to ? Math.max(0, Math.min(-(bal[from] ?? 0), bal[to] ?? 0)) : 0;
   const valid = !!amount && amount > 0 && from && to && from !== to;
+  // Interest on this payment: the payer's unpaid interest, in proportion to how much of their debt it clears.
+  const owedByFrom = from ? -(bal[from] ?? 0) : 0;
+  const interest = from && unpaid[from] && amount && owedByFrom > 0 ? Math.round(unpaid[from] * Math.min(1, amount / owedByFrom)) : 0;
   const save = () => {
     if (!valid) return;
     const ok = editing
       ? act(() => R.saveTxn({ id, groupId, kind: 'settlement', description: `${members.find((m) => m.id === from)?.name} paid ${members.find((m) => m.id === to)?.name}`, notes, amount: amount!, splitMode: 'exact', paymentMethod: method, date,
-          shares: [{ personId: from!, paid: amount!, owed: 0 }, { personId: to!, paid: 0, owed: amount! }] }, { isNew: false }), 'Settlement updated')
-      : act(() => R.recordSettlement({ id, groupId, from: from!, to: to!, amount: amount!, date, paymentMethod: method, notes }), 'Settlement recorded 🤝');
+          shares: [{ personId: from!, paid: amount!, owed: 0 }, { personId: to!, paid: 0, owed: amount! }], fx: money.fx() }, { isNew: false }), 'Settlement updated')
+      : act(() => R.settleWithInterest({ id, groupId, from: from!, to: to!, amount: amount!, interest: withInterest ? interest : 0, date, paymentMethod: method, notes, fx: money.fx() }), 'Settlement recorded 🤝');
     if (ok) goBack();
   };
   if (!group) return <Screen title="Settle up"><T>Group not found.</T></Screen>;
@@ -67,7 +75,7 @@ export default function Settle() {
         {from === to && <Text style={[type.caption, { color: c.red, textAlign: 'center', marginTop: 8 }]}>Choose two different people</Text>}
       </Card>
       <Card>
-        <AmountInput value={amount} onChange={setAmount} currency={cur ?? 'INR'} />
+        <CurrencyAmount m={money} />
         {owes > 0 && (
           <Row style={{ justifyContent: 'center' }}>
             <Chip label={`Full amount ${formatMoney(owes, cur)}`} selected={amount === owes} onPress={() => setAmount(owes)} />
@@ -76,6 +84,17 @@ export default function Settle() {
         )}
         {amount != null && owes > 0 && amount > owes && <T v="caption" color={c.orange} center style={{ marginTop: 8 }}>This is more than {name(from)} owes {name(to)} — the difference will show as a balance.</T>}
       </Card>
+      {interest > 0 && (
+        <Card>
+          <Row>
+            <View style={{ flex: 1 }}>
+              <Toggle label={`Include interest ${formatMoney(interest, cur)}`} value={withInterest} onChange={setWithInterest}
+                sub={withInterest ? `${name(from)} pays ${formatMoney(amount! + interest, cur)} in total` : 'Interest stays pending'} />
+            </View>
+            <InfoButton topic="interest" />
+          </Row>
+        </Card>
+      )}
       <DateField label="Date" value={date} onChange={(d) => d && setDate(d)} />
       <MethodChips value={method} onChange={setMethod} label={'Paid with'} />
       <Field label="Notes (optional)" value={notes ?? ''} onChangeText={setNotes} multiline maxLength={2000} />

@@ -92,6 +92,8 @@ export default function TxnDetail() {
       <Card>
         <Row><T v="caption" color={c.sub} style={{ flex: 1 }}>Split method</T><T v="caption">{t.split_mode}</T></Row>
         {t.kind !== 'settlement' && !!t.category && <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>Category</T><T v="caption">{R.categoryName(t.category)}</T></Row>}
+        {!!t.fx && <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>Paid in</T><T v="caption">{R.fxLabel(t.fx)} = {m(t.amount)}</T></Row>}
+        {!!t.fee && <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>ATM / bank charges</T><T v="caption">{m(t.fee.amount)} · {t.fee.mode === 'payer' ? 'paid by the payer' : 'split like the expense'}</T></Row>}
         <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>Paid with</T><T v="caption">{t.payment_method ?? 'Not set'}</T></Row>
         <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>Created</T><T v="caption">{fmtDateTime(t.created_at)}</T></Row>
         <Row style={{ marginTop: 6 }}><T v="caption" color={c.sub} style={{ flex: 1 }}>Last modified</T><T v="caption">{fmtDateTime(t.updated_at)}</T></Row>

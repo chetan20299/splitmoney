@@ -8,7 +8,10 @@ import { Hero, Stat, QuickAction, Section, Card, Empty, Logo, Row, IconButton, M
 import { TxnRow, GroupCard, ListCard } from '../../ui/rows';
 import { useData } from '../../state/useData';
 import { useSettings } from '../../state/settings';
-import { dashboard, listHistory } from '../../db/repo';
+import { dashboard, listHistory, listSpends, spendIn } from '../../db/repo';
+import { periodOf, today } from '../../core/id';
+import { sum } from '../../core/money';
+import { ChartPie } from '../../ui/icons';
 import { formatMoney } from '../../core/money';
 
 const greet = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
@@ -17,7 +20,10 @@ export default function HomeScreen() {
   const c = useTheme();
   const insets = useSafeAreaInsets();
   const cur = useSettings((s) => s.currency);
-  const { data: d, error, reload } = useData(() => ({ dash: dashboard(), recent: listHistory({}, 6, 0) }));
+  const { data: d, error, reload } = useData(() => {
+    const month = periodOf('month', 0), spends = listSpends(month.from, month.to);
+    return { dash: dashboard(cur), recent: listHistory({}, 6, 0), spentMonth: sum(spends.map((x) => spendIn(x, cur))), spentToday: sum(spends.filter((x) => x.date === today()).map((x) => spendIn(x, cur))) };
+  }, [cur]);
   const firstName = d?.dash.self?.name.split(' ')[0] ?? '';
   const startExpense = () => (d?.dash.groups.length ? router.push('/expense') : router.push({ pathname: '/group/edit', params: { hint: 'expense' } }));
 
@@ -102,8 +108,19 @@ export default function HomeScreen() {
               </>
             )}
 
+            <Section title="My spends" action="Open" onAction={() => router.push('/spends')}>
+              <Card onPress={() => router.push('/spends')}>
+                <Row gap={space.md}>
+                  <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: '#7C3AED22', alignItems: 'center', justifyContent: 'center' }}><ChartPie size={20} color="#7C3AED" /></View>
+                  <Stat label="Today" v={-d.spentToday} currency={cur} color={d.spentToday ? c.red : c.text} signed={!!d.spentToday} />
+                  <Stat label="This month" v={-d.spentMonth} currency={cur} color={d.spentMonth ? c.red : c.text} signed={!!d.spentMonth} />
+                </Row>
+                <Text style={[type.caption, { color: c.sub, marginTop: space.sm }]}>Your own spending, kept apart from groups and Personal. Tap to add or see charts.</Text>
+              </Card>
+            </Section>
+
             {d.recent.length > 0 && (
-              <Section title="Recent activity" action="View all" onAction={() => router.push('/transactions')}>
+              <Section title="Recent activity" action="See all activity" onAction={() => router.push('/activity')}>
                 <ListCard>{d.recent.map((r) => <TxnRow key={r.src + r.id} r={r} />)}</ListCard>
               </Section>
             )}

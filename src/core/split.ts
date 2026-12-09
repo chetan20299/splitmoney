@@ -106,6 +106,45 @@ export function buildShares(payers: Alloc[], allocs: Alloc[]): Share[] {
   return [...m.values()].filter((s) => s.paid || s.owed);
 }
 
+/** Next whole unit: 5010 (₹50.10) → 5100 (₹51). Whole amounts stay as they are. */
+export const ceilUnit = (v: number) => Math.ceil(v / 100) * 100;
+
+/**
+ * Round-figure shares for a whole-unit total. Everyone else's share goes UP to the next whole unit and `absorb`
+ * (the person who paid) takes what is left, so the shares still add up to the total exactly.
+ * e.g. ₹1,000 for 3, A paid → B ₹334, C ₹334, A ₹332.
+ * Without a payer among them (or if rounding up would leave the payer below zero) the shares are whole numbers
+ * as close as possible to the exact split: ₹100 for 3 → ₹34, ₹33, ₹33.
+ */
+export function roundShares(total: number, allocs: Alloc[], absorb?: string): Alloc[] {
+  if (total % 100) throw new Error('Total must be a whole amount');
+  if (absorb && allocs.some((a) => a.personId === absorb)) {
+    const out = allocs.map((a) => ({ ...a, amount: a.personId === absorb ? 0 : ceilUnit(a.amount) }));
+    const left = total - sum(out.map((a) => a.amount));
+    if (left >= 0) return out.map((a) => (a.personId === absorb ? { ...a, amount: left } : a));
+  }
+  const units = apportion(total / 100, allocs.map((a) => a.amount));
+  return allocs.map((a, i) => ({ ...a, amount: units[i] * 100 }));
+}
+
+/**
+ * Add an ATM / bank charge on top of the shares. onlyPayer: that person pays all of it (they withdrew the cash);
+ * otherwise it is split in the same proportions as the expense. round: whole units, payer covers the paise.
+ * e.g. ₹3,000 split A ₹1,000 / B ₹2,000 + ₹150 fee split → A ₹1,050, B ₹2,100.
+ */
+export function addFee(allocs: Alloc[], fee: number, onlyPayer?: string | null, round?: { payer?: string }): Alloc[] {
+  if (!fee) return allocs;
+  let part: Alloc[];
+  if (onlyPayer) part = [{ personId: onlyPayer, amount: fee }];
+  else {
+    const raw = apportion(fee, allocs.map((a) => a.amount)).map((amount, i) => ({ personId: allocs[i].personId, amount }));
+    part = round && fee % 100 === 0 ? roundShares(fee, raw, round.payer) : raw;
+  }
+  const out = allocs.map((a) => ({ ...a }));
+  for (const p of part) { const x = out.find((a) => a.personId === p.personId); if (x) x.amount += p.amount; else out.push({ ...p }); }
+  return out;
+}
+
 /**
  * A bill shared with people outside the group: everyone on the bill pays the same per head, and only the
  * group's heads are recorded. Returns integer minor units; ours + others === total exactly.

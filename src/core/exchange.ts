@@ -6,7 +6,6 @@ import { gcm } from '@noble/ciphers/aes.js';
 import { bytesToUtf8 } from '@noble/ciphers/utils.js';
 import { isYmd } from './id';
 import { validateShares } from './split';
-import { CURRENCIES } from './money';
 
 export const APP_ID = 'SplitMoney';
 export const FORMAT_VERSION = 1;
@@ -19,24 +18,32 @@ const ts = z.string().max(40).refine((s) => !isNaN(Date.parse(s)), 'bad timestam
 const ymd = z.string().refine(isYmd, 'bad date');
 const txt = (n: number) => z.string().max(n);
 const money = z.number().int().nonnegative().max(1e13);
+// Optional so files from older versions still import; only written when interest is on.
+// Entered in another currency: original amount (and ATM/bank fee) in that currency, and the rate used (1 currency = rate × record currency).
+const code = z.string().regex(/^[A-Z]{3}$/);
+const FxZ = z.strictObject({ currency: code, amount: money, fee: money.optional(), rate: z.number().positive().max(1e9) }).nullable().optional();
+const FeeZ = z.strictObject({ amount: money.positive(), mode: z.enum(['split', 'payer']) }).nullable().optional();
+const InterestZ = z.strictObject({ rate: z.number().int().min(1).max(10000), period: z.enum(['month', 'quarter', 'half', 'year']), from: ymd }).nullable().optional();
 
 export const PersonZ = z.strictObject({ id, name: txt(80).min(1), phone: txt(24).nullable(), notes: txt(2000).nullable(), is_self: z.union([z.literal(0), z.literal(1)]), created_at: ts, updated_at: ts });
 export const GroupZ = z.strictObject({
   id, name: txt(60).min(1), description: txt(500).nullable(), category: txt(30), icon: txt(30), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
-  currency: z.string().refine((c) => c in CURRENCIES, 'unsupported currency'), archived: z.union([z.literal(0), z.literal(1)]), source_group_id: id.nullable(), created_at: ts, updated_at: ts,
+  currency: code, archived: z.union([z.literal(0), z.literal(1)]), source_group_id: id.nullable(), created_at: ts, updated_at: ts, interest: InterestZ,
 });
 export const MemberZ = z.strictObject({ group_id: id, person_id: id, joined_at: ts });
 export const TxnZ = z.strictObject({
   id, group_id: id, kind: z.enum(['expense', 'settlement', 'refund', 'adjustment']), description: txt(120).min(1), notes: txt(2000).nullable(),
   amount: money.positive(), split_mode: z.enum(['equal', 'exact', 'percent', 'shares']), category: txt(30).nullable(), payment_method: txt(40).nullable(),
-  date: ymd, status: z.enum(['active', 'cancelled']), source_id: id.nullable(), created_at: ts, updated_at: ts,
+  date: ymd, status: z.enum(['active', 'cancelled']), source_id: id.nullable(), created_at: ts, updated_at: ts, fx: FxZ, fee: FeeZ,
 });
 export const ShareZ = z.strictObject({ txn_id: id, person_id: id, paid: money, owed: money, input: z.number().int().nullable() });
 export const LoanZ = z.strictObject({
   id, person_id: id, direction: z.enum(['out', 'in']), type: z.enum(['lend', 'borrow', 'credit', 'debit', 'advance', 'custom']), label: txt(40).nullable(),
-  amount: money.positive(), date: ymd, due_date: ymd.nullable(), description: txt(120).nullable(), notes: txt(2000).nullable(), payment_method: txt(40).nullable(), created_at: ts, updated_at: ts,
+  amount: money.positive(), date: ymd, due_date: ymd.nullable(), description: txt(120).nullable(), notes: txt(2000).nullable(), payment_method: txt(40).nullable(), created_at: ts, updated_at: ts, interest: InterestZ, fx: FxZ,
 });
-export const LoanPaymentZ = z.strictObject({ id, loan_id: id, kind: z.enum(['repayment', 'refund', 'adjustment']), amount: money.positive(), date: ymd, note: txt(500).nullable(), payment_method: txt(40).nullable(), created_at: ts });
+export const LoanPaymentZ = z.strictObject({ id, loan_id: id, kind: z.enum(['repayment', 'refund', 'adjustment', 'interest']), amount: money.positive(), date: ymd, note: txt(500).nullable(), payment_method: txt(40).nullable(), created_at: ts, fx: FxZ });
+export const ExchangeZ = z.strictObject({ id, group_id: id, date: ymd, from_cur: code, from_amt: money.positive(), to_cur: code, to_amt: money.positive(), person_id: id.nullable(), location: txt(80).nullable(), note: txt(200).nullable(), created_at: ts, updated_at: ts });
+export const SpendZ = z.strictObject({ id, date: ymd, amount: money.positive(), currency: code, category: txt(30).nullable(), method: txt(40).nullable(), note: txt(200).nullable(), fx: FxZ, created_at: ts, updated_at: ts });
 
 const LIM = 500_000;
 export const PayloadZ = z.strictObject({
@@ -47,6 +54,8 @@ export const PayloadZ = z.strictObject({
   shares: z.array(ShareZ).max(LIM * 4),
   loans: z.array(LoanZ).max(LIM),
   loanPayments: z.array(LoanPaymentZ).max(LIM),
+  spends: z.array(SpendZ).max(LIM).optional(), // full backups only, and only when there are any
+  exchanges: z.array(ExchangeZ).max(LIM).optional(), // only when there are any
 });
 export type Payload = z.infer<typeof PayloadZ>;
 
@@ -140,7 +149,7 @@ export function validatePayload(pkg: Package): string | null {
   const uniq = (xs: string[], what: string) => (new Set(xs).size !== xs.length ? `Duplicate ${what} IDs in file` : null);
   const dup = uniq(p.people.map((x) => x.id), 'person') ?? uniq(p.groups.map((x) => x.id), 'group') ?? uniq(p.transactions.map((x) => x.id), 'transaction') ?? uniq(p.loans.map((x) => x.id), 'loan') ?? uniq(p.loanPayments.map((x) => x.id), 'repayment');
   if (dup) return dup;
-  if (pkg.scope === 'group' && (p.groups.length !== 1 || p.loans.length || p.loanPayments.length)) return 'Group export must contain exactly one group and no personal records';
+  if (pkg.scope === 'group' && (p.groups.length !== 1 || p.loans.length || p.loanPayments.length || p.spends?.length)) return 'Group export must contain exactly one group and no personal records';
   const people = new Set(p.people.map((x) => x.id)), groups = new Set(p.groups.map((x) => x.id));
   const memberKey = new Set<string>();
   for (const m of p.members) {
@@ -155,6 +164,7 @@ export function validatePayload(pkg: Package): string | null {
     if (!memberKey.has(g + '|' + s.person_id)) return 'Transaction participant is not a member of its group';
     (sharesBy.get(s.txn_id) ?? sharesBy.set(s.txn_id, []).get(s.txn_id)!).push(s);
   }
+  for (const x of p.exchanges ?? []) if (!groups.has(x.group_id) || (x.person_id && !people.has(x.person_id))) return 'Currency exchange note refers to a missing group or person';
   for (const t of p.transactions) {
     if (!groups.has(t.group_id)) return `Transaction "${t.description}" refers to a missing group`;
     const err = validateShares(t.kind, t.amount, (sharesBy.get(t.id) ?? []).map((s) => ({ personId: s.person_id, paid: s.paid, owed: s.owed })));
@@ -165,6 +175,7 @@ export function validatePayload(pkg: Package): string | null {
   const paidBy = new Map<string, number>();
   for (const lp of p.loanPayments) {
     if (!loans.has(lp.loan_id)) return 'Repayment refers to a missing record';
+    if (lp.kind === 'interest') continue; // interest is paid on top of the amount
     paidBy.set(lp.loan_id, (paidBy.get(lp.loan_id) ?? 0) + lp.amount);
   }
   for (const [lid, v] of paidBy) if (v > loans.get(lid)!.amount) return 'Repayments exceed the original amount';

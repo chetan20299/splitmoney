@@ -8,6 +8,7 @@ import { useData } from '../../state/useData';
 import { useSettings, fmtDate } from '../../state/settings';
 import { listLoans, personalTotals, LoanSummary } from '../../db/repo';
 import { formatMoney } from '../../core/money';
+import { daysLabel } from '../../core/interest';
 import { loansReportBlocks } from '../../services/pdf';
 import { openPdf as exportPdf } from '../../ui/pdfSheet';
 
@@ -63,6 +64,7 @@ export default function PersonalScreen() {
               onCta={() => router.push({ pathname: '/loan/edit', params: { type: tab === 'out' ? 'lend' : 'borrow' } })} />
           ) : accounts.slice(0, shown).map((a, i) => {
             const total = a.loans.reduce((x, l) => x + l.amount, 0), repaid = a.loans.reduce((x, l) => x + l.repaid, 0), out = total - repaid;
+            const days = Math.max(...a.loans.map((l) => l.days)), interest = a.loans.reduce((x, l) => x + l.interest_due, 0);
             return (
               <Section key={a.person} title={a.name}>
                 <Card delay={i * 40} onPress={a.loans.length === 1 ? () => router.push(`/loan/${a.loans[0].id}`) : undefined}>
@@ -76,7 +78,7 @@ export default function PersonalScreen() {
                   </Row>
                   <View style={{ marginTop: space.md, gap: 6 }}>
                     <Progress value={total ? repaid / total : 0} color={tab === 'in' ? c.orange : c.green} />
-                    <Text style={[type.caption, { color: c.sub }]}>{m(repaid)} of {m(total)} repaid</Text>
+                    <Text style={[type.caption, { color: c.sub }]}>{m(repaid)} of {m(total)} repaid · {tab === 'settled' ? `settled in ${daysLabel(days)}` : `pending ${daysLabel(days)}`}{interest ? ` · + ${m(interest)} interest` : ''}</Text>
                   </View>
                   {a.loans.length > 1 && a.loans.map((l) => (
                     <Row key={l.id} gap={space.sm} style={{ paddingTop: space.md }}>

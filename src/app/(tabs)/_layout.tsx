@@ -1,6 +1,6 @@
 import { Tabs } from 'expo-router';
-import { Platform, View, useWindowDimensions } from 'react-native';
-import { Home, Users, ListOrdered, Wallet, Settings } from '../../ui/icons';
+import { Platform, View } from 'react-native';
+import { Home, Users, ChartPie, Wallet, Settings } from '../../ui/icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../ui/theme';
 import { tap } from '../../ui/kit';
@@ -8,7 +8,6 @@ import { tap } from '../../ui/kit';
 export default function TabsLayout() {
   const c = useTheme();
   const insets = useSafeAreaInsets();
-  const tiny = useWindowDimensions().width < 360; // 320pt phones: 'Transactions' does not fit a fifth of the bar
   // Active tab: filled pill behind the icon + primary colour; inactive tabs stay muted.
   const icon = (I: typeof Home) => function TabIcon({ color, focused }: { color: any; focused: boolean }) {
     return (
@@ -33,7 +32,7 @@ export default function TabsLayout() {
       }}>
       <Tabs.Screen name="index" options={{ title: 'Home', tabBarIcon: icon(Home) }} />
       <Tabs.Screen name="groups" options={{ title: 'Groups', tabBarIcon: icon(Users) }} />
-      <Tabs.Screen name="transactions" options={{ title: 'Transactions', tabBarLabel: tiny ? 'History' : 'Transactions', tabBarIcon: icon(ListOrdered) }} />
+      <Tabs.Screen name="spends" options={{ title: 'Spends', tabBarIcon: icon(ChartPie) }} />
       <Tabs.Screen name="personal" options={{ title: 'Personal', tabBarIcon: icon(Wallet) }} />
       <Tabs.Screen name="settings" options={{ title: 'Settings', tabBarIcon: icon(Settings) }} />
     </Tabs>

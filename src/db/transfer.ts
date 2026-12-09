@@ -1,5 +1,5 @@
 import { all, get, put, tx } from './store';
-import { Group, Person, Txn, Loan, LoanPayment, getSelf, listPeople, getGroup, getTxn, groupTxns, cleanCategory, signed, addMember } from './repo';
+import { Group, Person, Txn, Loan, LoanPayment, Spend, Exchange, getSelf, listPeople, getGroup, getTxn, groupTxns, cleanCategory, signed, addMember } from './repo';
 import { Package, Payload, makePackage, canonical, ImportError } from '../core/exchange';
 import { netEffect, TxnKind } from '../core/split';
 import { newId, nowIso } from '../core/id';
@@ -12,6 +12,9 @@ const TXN_COLS = ['id', 'group_id', 'kind', 'description', 'notes', 'amount', 's
 const LOAN_COLS = ['id', 'person_id', 'direction', 'type', 'label', 'amount', 'date', 'due_date', 'description', 'notes', 'payment_method', 'created_at', 'updated_at'] as const;
 const LP_COLS = ['id', 'loan_id', 'kind', 'amount', 'date', 'note', 'payment_method', 'created_at'] as const;
 const pick = (r: any, cols: readonly string[]) => Object.fromEntries(cols.map((c) => [c, r[c] ?? null]));
+/** Newer optional fields (interest, currency, fee) only when set, so files without them still open in older versions. */
+const withExtra = (r: any, cols: readonly string[]) => ({ ...pick(r, cols), ...Object.fromEntries(['interest', 'fx', 'fee'].filter((k) => r[k]).map((k) => [k, r[k]])) });
+const SPEND_COLS = ['id', 'date', 'amount', 'currency', 'category', 'method', 'note', 'created_at', 'updated_at'] as const;
 const byDate = (a: Txn, b: Txn) => a.date.localeCompare(b.date) || a.created_at.localeCompare(b.created_at);
 
 /** Build an export payload. Group scope contains ONLY that group's data and no personal ledger. */
@@ -26,9 +29,11 @@ export function buildPayload(opt: { scope: 'group'; groupId: string; includeCont
   const shares = [...txns].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .flatMap((t) => t.shr.map((s) => ({ txn_id: t.id, person_id: s.personId, paid: s.paid, owed: s.owed, input: s.input })));
   return {
-    people, groups: gs.map((g) => pick(g, GROUP_COLS)) as any, members, transactions: txns.map((t) => pick(t, TXN_COLS)) as any, shares,
-    loans: opt.scope === 'full' ? all<Loan>('loans').map((l) => pick(l, LOAN_COLS)) as any : [],
-    loanPayments: opt.scope === 'full' ? all<LoanPayment>('loan_payments').map((l) => pick(l, LP_COLS)) as any : [],
+    people, groups: gs.map((g) => withExtra(g, GROUP_COLS)) as any, members, transactions: txns.map((t) => withExtra(t, TXN_COLS)) as any, shares,
+    loans: opt.scope === 'full' ? all<Loan>('loans').map((l) => withExtra(l, LOAN_COLS)) as any : [],
+    loanPayments: opt.scope === 'full' ? all<LoanPayment>('loan_payments').map((l) => withExtra(l, LP_COLS)) as any : [],
+    ...(all<Exchange>('exchanges').some((x) => gs.some((g) => g.id === x.group_id)) ? { exchanges: all<Exchange>('exchanges').filter((x) => gs.some((g) => g.id === x.group_id)).map((x) => ({ ...x, person_id: memberIds.has(x.person_id ?? '') ? x.person_id : null })) as any } : {}),
+    ...(opt.scope === 'full' && all('spends').length ? { spends: all<Spend>('spends').map((x) => withExtra(x, SPEND_COLS)) as any } : {}),
   };
 }
 
@@ -196,7 +201,7 @@ export function applyImport(plan: ImportPlan, dec: Decisions): ImportResult {
         target = mode === 'copy' || get('groups', src.id) ? newId() : src.id;
         const name = mode === 'copy' ? `${src.name} (imported)`.slice(0, 60) : src.name;
         put('groups', { id: target, name, description: src.description, category: src.category, icon: src.icon, color: src.color, currency: src.currency, archived: src.archived,
-          source_group_id: mode === 'copy' ? src.id : src.source_group_id, created_at: src.created_at, updated_at: ts, mem: [] });
+          source_group_id: mode === 'copy' ? src.id : src.source_group_id, created_at: src.created_at, updated_at: ts, mem: [], interest: src.interest ?? null });
       }
       for (const m of g.members) addMember(target, mapP(m.id), ts);
 
@@ -217,10 +222,11 @@ export function applyImport(plan: ImportPlan, dec: Decisions): ImportResult {
         put('transactions', {
           id: localId, group_id: target, kind: t.kind, description: t.description, notes: t.notes, amount: t.amount, split_mode: t.split_mode,
           category: cleanCategory(t.category) ?? 'other', payment_method: t.payment_method, date: t.date, status: t.status, source_id: sourceId,
-          created_at: t.created_at, updated_at: t.updated_at, shr: shares.map((s) => ({ personId: mapP(s.person_id), paid: s.paid, owed: s.owed, input: s.input })),
+          fx: t.fx ?? null, fee: t.fee ?? null, created_at: t.created_at, updated_at: t.updated_at, shr: shares.map((s) => ({ personId: mapP(s.person_id), paid: s.paid, owed: s.owed, input: s.input })),
         });
         res.txnsAdded++;
       }
+      for (const x of (p.exchanges ?? []).filter((e) => e.group_id === src.id)) if (!get('exchanges', x.id)) put('exchanges', { ...x, group_id: target, person_id: x.person_id ? mapP(x.person_id) : null });
       // Post-condition: the target group must still net to zero.
       const net = sum(groupTxns(target).filter((t) => t.status === 'active').flatMap((t) => t.shr.map((s) => signed(t.kind, s))));
       if (net !== 0) throw new ImportError('Imported balances do not add up. Nothing was imported.');
@@ -244,8 +250,9 @@ export function applyImport(plan: ImportPlan, dec: Decisions): ImportResult {
       put('loan_payments', { ...lp, loan_id: loanId });
       res.paymentsAdded++;
     }
+    for (const x of p.spends ?? []) if (!get('spends', x.id)) put('spends', { ...x, fx: x.fx ?? null });
     const paidBack = new Map<string, number>();
-    for (const x of all<LoanPayment>('loan_payments')) paidBack.set(x.loan_id, (paidBack.get(x.loan_id) ?? 0) + x.amount);
+    for (const x of all<LoanPayment>('loan_payments')) if (x.kind !== 'interest') paidBack.set(x.loan_id, (paidBack.get(x.loan_id) ?? 0) + x.amount);
     const over = all<Loan>('loans').some((l) => l.amount < (paidBack.get(l.id) ?? 0));
     if (over) throw new ImportError('Imported repayments exceed a loan amount. Nothing was imported.');
     if (!activeGroups.length && p.loans.length)

@@ -1,17 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text, TextInput } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Plus, Handshake, Share2, MoreHorizontal, Pencil, FileText, Archive, ArchiveRestore, Trash2, RotateCcw, Search, SlidersHorizontal, X } from '../../ui/icons';
+import { Plus, Handshake, Share2, MoreHorizontal, Pencil, FileText, Archive, ArchiveRestore, Trash2, RotateCcw, Search, SlidersHorizontal, X, Bell, ArrowLeftRight } from '../../ui/icons';
 import { useTheme, type, space, radius } from '../../ui/theme';
-import { Screen, Hero, Stat, Button, Segmented, Section, Card, Avatar, Row, Empty, IconButton, Sheet, ListRow, Divider, act, confirm, GroupIcon, AvatarStack, Money, showError, Signed, Chip, DateField } from '../../ui/kit';
+import { Screen, Hero, Stat, Button, Segmented, Section, Card, Avatar, Row, Empty, IconButton, Sheet, ListRow, Divider, act, confirm, GroupIcon, AvatarStack, Money, showError, Signed, Chip, DateField, PickerSheet } from '../../ui/kit';
 import { TxnRow, ListCard } from '../../ui/rows';
 import { useData } from '../../state/useData';
 import * as R from '../../db/repo';
 import { settlementPlan } from '../../core/split';
-import { formatMoney, sum } from '../../core/money';
+import { formatMoney, sum, currencySymbol } from '../../core/money';
+import { fmtRate } from '../../ui/currency';
 import { periodRange } from '../../core/id';
+import { daysLabel, PERIOD_PER } from '../../core/interest';
 import { fmtDate } from '../../state/settings';
-import { groupReportBlocks } from '../../services/pdf';
+import { groupReportBlocks, groupMemberReportBlocks } from '../../services/pdf';
 import { openPdf as exportPdf } from '../../ui/pdfSheet';
 
 type Tab = 'overview' | 'balances' | 'activity' | 'settlements';
@@ -37,6 +39,7 @@ export default function GroupDetail() {
   const [gf, setGf] = useState<GF>({});
   const [draft, setDraft] = useState<GF>({});
   const [filterOpen, setFilterOpen] = useState(false);
+  const [memberPdf, setMemberPdf] = useState(false);
   const hf = useMemo(() => toHist(gf, q), [gf, q]);
   const nFilters = countOf(gf) + (q.trim() ? 1 : 0);
   const { data } = useData(() => {
@@ -44,14 +47,15 @@ export default function GroupDetail() {
     if (!g) return null;
     const members = R.groupMembers(id);
     const bal = R.groupBalances(id);
-    return { g, members, bal, stats: R.groupStats(id), contrib: new Map(R.groupContributions(id).map((x) => [x.person_id, x])), plan: settlementPlan(bal), hist: R.listHistory({ ...hf, groupId: id }, limit, 0), all: nFilters ? R.listHistory({ ...hf, groupId: id }, 1e6, 0) : null, overview: R.listHistory({ groupId: id }, 5, 0), self: R.getSelf()?.id,
+    return { g, members, bal, stats: R.groupStats(id), days: R.groupDays(id), unpaid: R.groupInterest(id), exchanges: R.listExchanges(id), contrib: new Map(R.groupContributions(id).map((x) => [x.person_id, x])), plan: settlementPlan(bal), hist: R.listHistory({ ...hf, groupId: id }, limit, 0), all: nFilters ? R.listHistory({ ...hf, groupId: id }, 1e6, 0) : null, overview: R.listHistory({ groupId: id }, 5, 0), self: R.getSelf()?.id,
       cats: [...R.CATEGORIES.map((k) => ({ id: k.id, name: k.name })), ...R.customCategories().map((x) => ({ id: x, name: x }))] };
   }, [id, limit, hf, nFilters]);
   const draftCount = useMemo(() => (filterOpen ? R.listHistory({ ...toHist(draft, q), groupId: id }, 1e6, 0).length : 0), [filterOpen, draft, q, id]);
 
   if (data === null) return <Screen title="Group"><Empty art="group" title="Group not found" body="It may have been deleted." cta="Back to groups" onCta={() => router.replace('/groups')} /></Screen>;
   if (!data) return <Screen title="Group"><View /></Screen>;
-  const { g, members, bal, stats, plan, hist, self, contrib, all, overview, cats } = data;
+  const { g, members, bal, stats, plan, hist, self, contrib, all, overview, cats, days, unpaid, exchanges } = data;
+  const remind = (pid: string) => router.push({ pathname: '/remind', params: { groupId: id, personId: pid } });
   const name = (pid: string) => (pid === self ? 'You' : members.find((m) => m.id === pid)?.name ?? '?');
   const my = self ? bal[self] ?? 0 : 0;
   const m = (v: number) => formatMoney(v, g.currency);
@@ -96,6 +100,7 @@ export default function GroupDetail() {
           <Stat label="Total spent" v={stats.spent} currency={g.currency} onDark />
           <Stat label="Settled" v={stats.settled} currency={g.currency} onDark />
         </Row>
+        <Text style={[type.caption, { color: 'rgba(255,255,255,0.8)' }]}>Running {daysLabel(days)} · since {fmtDate(R.groupStart(id))}{g.interest ? ` · Interest ${(g.interest.rate / 100).toFixed(2).replace(/\.?0+$/, '')}% ${PERIOD_PER[g.interest.period]}` : ''}</Text>
       </Hero>
 
       <Segmented value={tab} onChange={setTab} options={[{ value: 'overview', label: 'Overview' }, { value: 'balances', label: 'Balances' }, { value: 'activity', label: 'Expenses' }, { value: 'settlements', label: 'Settled' }]} />
@@ -115,7 +120,9 @@ export default function GroupDetail() {
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={[type.bodyStrong, { color: c.text }]} numberOfLines={1}>{name(p.from)} <Text style={{ color: c.sub, fontWeight: '400' }}>pays</Text> {name(p.to)}</Text>
                         <Text style={[type.amount, { color: p.from === self ? c.red : p.to === self ? c.green : c.orange }]}>{p.from === self ? '−' : p.to === self ? '+' : ''}{m(p.amount)}</Text>
+                        <Text style={[type.caption, { color: c.sub }]} numberOfLines={1}>Pending {daysLabel(days)}{unpaid[p.from] ? ` · + ${m(unpaid[p.from])} interest` : ''}</Text>
                       </View>
+                      {p.to === self && <IconButton icon={<Bell size={18} color={c.primary} />} onPress={() => remind(p.from)} label={`Remind ${name(p.from)}`} />}
                       <Button small variant="secondary" title="Settle" onPress={() => router.push({ pathname: '/settle', params: { groupId: id, from: p.from, to: p.to, amount: String(p.amount) } })} />
                     </Row>
                   </View>
@@ -127,6 +134,24 @@ export default function GroupDetail() {
             {overview.length ? <ListCard>{overview.map((r) => <TxnRow key={r.id} r={r} />)}</ListCard>
               : <Empty title="No expenses yet" body="Tap “Add expense” to split your first bill." art="list" />}
           </Section>
+          {exchanges.length > 0 && (
+            <Section title="Currency exchanges · not in totals" action="Add" onAction={() => router.push({ pathname: '/exchange', params: { groupId: id } })}>
+              <ListCard>
+                {exchanges.slice(0, 5).map((x, i) => (
+                  <View key={x.id}>
+                    {i > 0 && <Divider />}
+                    <Row gap={space.md} style={{ paddingVertical: 12 }}>
+                      <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: c.blueSoft, alignItems: 'center', justifyContent: 'center' }}><ArrowLeftRight size={18} color={c.blue} /></View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={[type.bodyStrong, { color: c.text }]} numberOfLines={1} onPress={() => router.push({ pathname: '/exchange', params: { id: x.id } })}>{formatMoney(x.from_amt, x.from_cur)} → {formatMoney(x.to_amt, x.to_cur)}</Text>
+                        <Text style={[type.caption, { color: c.sub }]} numberOfLines={1}>1 {x.to_cur} = {currencySymbol(x.from_cur).trim()}{fmtRate(1 / R.exchangeRate(x))}{x.location ? ` · ${x.location}` : ''} · {fmtDate(x.date)}</Text>
+                      </View>
+                    </Row>
+                  </View>
+                ))}
+              </ListCard>
+            </Section>
+          )}
           {!!g.description && <Card><Text style={[type.body, { color: c.sub }]}>{g.description}</Text></Card>}
         </>
       )}
@@ -143,11 +168,13 @@ export default function GroupDetail() {
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={[type.bodyStrong, { color: c.text }]} numberOfLines={1} onPress={() => router.push(`/person/${mm.id}`)}>{mm.is_self ? 'You' : mm.name}</Text>
                     <Text style={[type.caption, { color: c.sub }]} numberOfLines={1}>Paid {m(cc?.paid ?? 0)} · Share {m(cc?.share ?? 0)}</Text>
+                    {v < 0 && <Text style={[type.caption, { color: c.orange, fontWeight: '600' }]} numberOfLines={1}>Pending {daysLabel(days)}{unpaid[mm.id] ? ` · + ${m(unpaid[mm.id])} interest` : ''}</Text>}
                   </View>
                   <View style={{ alignItems: 'flex-end' }}>
                     <Text style={[type.caption, { color: c.sub }]}>{v > 0 ? 'Gets back' : v < 0 ? 'Owes' : 'Settled'}</Text>
                     <Signed v={v} currency={g.currency} />
                   </View>
+                  {v < 0 && !mm.is_self && <IconButton icon={<Bell size={18} color={c.primary} />} onPress={() => remind(mm.id)} label={`Remind ${mm.name}`} />}
                 </Row>
               </View>
             );
@@ -216,13 +243,20 @@ export default function GroupDetail() {
         </Section>
       </Sheet>
 
+      <PickerSheet visible={memberPdf} onClose={() => setMemberPdf(false)} title="Member statement"
+        options={members.map((x) => ({ value: x.id, label: name(x.id), sub: (bal[x.id] ?? 0) === 0 ? 'Settled' : `${bal[x.id] > 0 ? 'Gets back' : 'Owes'} ${m(Math.abs(bal[x.id]))}`, icon: <Avatar name={x.name} size={32} /> }))}
+        onPick={(pid) => exportPdf(groupMemberReportBlocks(id, pid), { scope: 'group', groupId: id }).catch(showError)} />
       <Sheet visible={more} onClose={() => setMore(false)} title={g.name}>
         <View>
           <ListRow icon={<Pencil size={18} color={c.text} />} title="Edit group & members" onPress={() => { setMore(false); router.push({ pathname: '/group/edit', params: { id } }); }} />
           <Divider />
           <ListRow icon={<Share2 size={18} color={c.text} />} title="Share group" sub="Bluetooth, Nearby/AirDrop, file, CSV or PDF" onPress={() => { setMore(false); router.push({ pathname: '/share', params: { groupId: id } }); }} />
           <Divider />
-          <ListRow icon={<FileText size={18} color={c.text} />} title={busy ? 'Preparing PDF…' : 'Group report (PDF)'} sub="Balances, settlements and every transaction" onPress={() => { setMore(false); pdf(); }} />
+          <ListRow icon={<FileText size={18} color={c.text} />} title={busy ? 'Preparing PDF…' : 'Group report (PDF)'} sub="Everything, then a page per member with their own entries" onPress={() => { setMore(false); pdf(); }} />
+          <Divider />
+          <ListRow icon={<FileText size={18} color={c.text} />} title="Member statement (PDF)" sub="One member's own entries, share by category and balance" onPress={() => { setMore(false); setMemberPdf(true); }} />
+          <Divider />
+          <ListRow icon={<ArrowLeftRight size={18} color={c.text} />} title="Currency exchange note" sub="e.g. ₹50,000 → $600 at the airport. Kept for reference, not in totals" onPress={() => { setMore(false); router.push({ pathname: '/exchange', params: { groupId: id } }); }} />
           <Divider />
           <ListRow icon={<SlidersHorizontal size={18} color={c.text} />} title="Filter & export" sub="Filter by date, category, payment method or member, then share a PDF" onPress={() => { setMore(false); setTab('activity'); setDraft(gf); setFilterOpen(true); }} />
           <Divider />

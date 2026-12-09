@@ -1,6 +1,7 @@
 import * as R from '../db/repo';
 import { settlementPlan } from '../core/split';
 import { formatMoney, sum } from '../core/money';
+import { PERIOD_PER, daysLabel } from '../core/interest';
 import { fmtDate, monthLabel } from '../state/settings';
 import { BRAND } from '../config/brand';
 import { logoSvg } from '../ui/logo';
@@ -12,12 +13,14 @@ type Cell = string | { v: string; cls?: string };
 export type Block =
   | { kind: 'kv'; heading?: string; items: [string, string, string?][] }
   | { kind: 'table'; heading: string; cols: { h: string; right?: boolean; w?: string }[]; rows: Cell[][]; empty?: string }
-  | { kind: 'note'; text: string };
+  | { kind: 'note'; text: string }
+  | { kind: 'page'; title?: string }; // start a new page (never leaves a blank one), with an optional section title
 
 /** Pure HTML builder: A4, repeating thead, rows never split, page numbers (Chromium print engines). */
 export function reportHtml(title: string, subtitle: string, blocks: Block[]): string {
   const body = blocks.map((b) => {
     if (b.kind === 'note') return `<p class="note">${esc(b.text)}</p>`;
+    if (b.kind === 'page') return `<div style="page-break-before:always"></div>${b.title ? `<h1 style="font-size:16px;color:#172554">${esc(b.title)}</h1>` : ''}`;
     if (b.kind === 'kv') return `${b.heading ? `<h2>${esc(b.heading)}</h2>` : ''}<div class="kv">${b.items.map(([k, v, cls]) => `<div class="kvi"><div class="k">${esc(k)}</div><div class="v ${cls ?? ''}">${esc(v)}</div></div>`).join('')}</div>`;
     const cell = (c: Cell, i: number) => { const o = typeof c === 'string' ? { v: c } : c; return `<td class="${b.cols[i]?.right ? 'r' : ''} ${o.cls ?? ''}">${esc(o.v)}</td>`; };
     return `<h2>${esc(b.heading)}</h2><table><colgroup>${b.cols.map((c) => `<col style="width:${c.w ?? 'auto'}">`).join('')}</colgroup><thead><tr>${b.cols.map((c) => `<th class="${c.right ? 'r' : ''}">${esc(c.h)}</th>`).join('')}</tr></thead><tbody>${
@@ -46,7 +49,7 @@ tbody tr:nth-child(even) td { background: #E3EBFB; }
 </style></head><body>
 <div class="hdr">${LOGO}<div><h1>${esc(title)}</h1><div class="sub">${esc(subtitle)}</div></div><div class="brand"><b>${esc(BRAND.name)}</b><br/>Generated ${esc(fmtDate(new Date().toISOString().slice(0, 10)))}</div></div>
 ${body}
-<p class="note" style="margin-top:24px;padding-top:10px;border-top:1px solid #E2E8F0">Generated offline by ${esc(BRAND.name)} v${esc(BRAND.version)}. ${esc(BRAND.tagline)}</p>
+<p class="note" style="margin-top:24px;padding-top:10px;border-top:1px solid #E2E8F0">Generated offline by ${esc(BRAND.name)} v${esc(BRAND.version)}. ${esc(BRAND.tagline)}<br/>Developed by ${esc(BRAND.createdBy)} · Contact: ${esc(BRAND.email)}</p>
 </body></html>`;
 }
 
@@ -69,6 +72,46 @@ function byMethodRows(ts: { kind: string; amount: number; payment_method: string
 }
 
 export type GroupReportFilter = R.HistoryFilter;
+
+/** One member's own statement inside a group: what they paid, their share per category, and every entry they are in. */
+function memberBlocks(groupId: string, pid: string): Block[] {
+  const g = R.getGroup(groupId)!, cur = g.currency, m = (v: number) => formatMoney(v, cur);
+  const bal = R.groupBalances(groupId)[pid] ?? 0, c = R.groupContributions(groupId).find((x) => x.person_id === pid);
+  const unpaid = R.groupInterest(groupId)[pid] ?? 0;
+  const txns = R.groupTxns(groupId).filter((t) => t.shr.some((s) => s.personId === pid))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.created_at.localeCompare(b.created_at));
+  const active = txns.filter((t) => t.status === 'active');
+  const nm = (id: string) => R.getPerson(id)?.name ?? '?';
+  const settledOut = sum(active.filter((t) => t.kind === 'settlement').flatMap((t) => t.shr.filter((s) => s.personId === pid).map((s) => s.paid)));
+  const settledIn = sum(active.filter((t) => t.kind === 'settlement').flatMap((t) => t.shr.filter((s) => s.personId === pid).map((s) => s.owed)));
+  const cat = new Map<string, { v: number; n: number }>();
+  for (const t of active) if (t.kind === 'expense' || t.kind === 'refund') {
+    const s = t.shr.find((x) => x.personId === pid)!, k = R.categoryName(t.category) || 'Other', r = cat.get(k) ?? cat.set(k, { v: 0, n: 0 }).get(k)!;
+    r.v += t.kind === 'refund' ? -s.owed : s.owed; if (s.owed) r.n++;
+  }
+  const share = c?.share ?? 0;
+  return [
+    { kind: 'kv', items: [['Paid', m(c?.paid ?? 0)], ['Own share', m(share)], ['Balance', sgn(bal, cur), balCls(bal)], [bal < 0 ? 'Pending for' : 'Group running', daysLabel(R.groupDays(groupId))],
+      ['Settled: paid', m(settledOut), 'b'], ['Settled: received', m(settledIn), 'b'], ...(unpaid ? [['Interest unpaid', m(unpaid), 'o']] as [string, string, string?][] : []), ['Entries', String(txns.length)]] },
+    { kind: 'table', heading: 'Own share by category', cols: [{ h: 'Category', w: '46%' }, { h: 'Entries', right: true, w: '14%' }, { h: 'Own share', right: true }, { h: 'Of total', right: true, w: '14%' }],
+      rows: [...cat].filter(([, v]) => v.v).sort((a, b) => b[1].v - a[1].v).map(([k, v]) => [k, String(v.n), m(v.v), share ? `${Math.round((v.v / share) * 100)}%` : '—']), empty: 'No expenses shared' },
+    { kind: 'table', heading: 'All entries', cols: [{ h: 'Date', w: '12%' }, { h: 'Description', w: '27%' }, { h: 'Category', w: '13%' }, { h: 'Paid', right: true }, { h: 'Share', right: true }, { h: 'Effect', right: true }],
+      rows: txns.map((t) => {
+        const s = t.shr.find((x) => x.personId === pid)!, eff = R.signed(t.kind, s), off = t.status === 'cancelled';
+        const what = t.kind === 'settlement' ? (s.paid ? `Paid ${nm(t.shr.find((x) => x.owed)!.personId)}` : `Received from ${nm(t.shr.find((x) => x.paid)!.personId)}`) : t.description;
+        return [fmtDate(t.date), what + (t.kind === 'refund' ? ' · Refund' : '') + (off ? ' (cancelled)' : '') + (t.fx ? ` · ${R.fxLabel(t.fx)}` : ''),
+          t.kind === 'settlement' ? 'Settlement' : R.categoryName(t.category) || '—', s.paid ? m(s.paid) : '—', s.owed ? m(s.owed) : '—',
+          { v: off ? m(0) : sgn(eff, cur), cls: off ? 'muted' : t.kind === 'settlement' ? 'b' : balCls(eff) }];
+      }), empty: 'No entries' },
+    { kind: 'note', text: 'Effect: + means the group owes them more, − means they owe more. Paid with settlements and refunds included.' },
+  ];
+}
+
+/** A single member's statement for one group (its own PDF). */
+export function groupMemberReportBlocks(groupId: string, pid: string) {
+  const g = R.getGroup(groupId)!, p = R.getPerson(pid)!;
+  return { title: `${g.name} · ${p.name}`, subtitle: `Member statement · ${fmtDate(R.groupStart(groupId))} – today · ${g.currency}`, blocks: memberBlocks(groupId, pid) };
+}
 
 /** Group report. With a filter (dates, type, category, payment method, member, search) it covers only the matching entries. */
 export function groupReportBlocks(groupId: string, filter?: GroupReportFilter, filterLabel?: string): { title: string; subtitle: string; blocks: Block[] } {
@@ -108,7 +151,8 @@ export function groupReportBlocks(groupId: string, filter?: GroupReportFilter, f
 
   const txnTable: Block = { kind: 'table', heading: filtered ? 'Matching transactions' : 'Transactions',
     cols: [{ h: 'Date', w: '12%' }, { h: 'Description', w: '21%' }, { h: 'Category', w: '12%' }, { h: 'Paid by', w: '14%' }, { h: 'Split between', w: '15%' }, { h: 'Paid with', w: '11%' }, { h: 'Amount', right: true, w: '15%' }],
-    rows: txns.map((t) => [fmtDate(t.date), t.description + (t.kind !== 'expense' ? ` · ${kindLabel[t.kind]}` : '') + (t.status === 'cancelled' ? ' (cancelled)' : ''),
+    rows: txns.map((t) => [fmtDate(t.date), t.description + (t.kind !== 'expense' ? ` · ${kindLabel[t.kind]}` : '') + (t.status === 'cancelled' ? ' (cancelled)' : '')
+        + (t.fx ? ` · paid ${R.fxLabel(t.fx)}` : '') + (t.fee ? ` · incl. ${m(t.fee.amount)} ATM/bank fee${t.fee.mode === 'payer' ? ' (payer)' : ''}` : ''),
       t.kind === 'settlement' ? '—' : R.categoryName(t.category) || '—', t.payers ?? '', t.parts ?? '', t.payment_method || '—',
       { v: m(t.amount), cls: t.status === 'cancelled' ? 'muted' : t.kind === 'settlement' ? 'b' : t.kind === 'refund' ? 'g' : '' }]),
     empty: 'No transactions match' };
@@ -128,29 +172,45 @@ export function groupReportBlocks(groupId: string, filter?: GroupReportFilter, f
     };
   }
   const plan = settlementPlan(bal);
+  // Days: from the day the group started to the day this PDF is made. Interest: unpaid, per member who owes.
+  const days = R.groupDays(groupId), unpaid = R.groupInterest(groupId), hasI = !!g.interest;
+  const owes = (pid: string) => -(bal[pid] ?? 0);
+  const iFor = (from: string, amt: number) => (unpaid[from] && owes(from) > 0 ? Math.round(unpaid[from] * Math.min(1, amt / owes(from))) : 0);
   return {
     title: g.name,
-    subtitle: `Group report · ${stats.first ? `${fmtDate(stats.first)} – ${fmtDate(stats.last!)}` : 'No transactions'} · ${members.length} members`,
+    subtitle: `Group report · ${stats.first ? `${fmtDate(stats.first)} – ${fmtDate(stats.last!)}` : 'No transactions'} · ${members.length} members · running ${daysLabel(days)}`,
     blocks: [
-      { kind: 'kv', items: [['Total expenses', m(stats.spent)], ['Settled', m(stats.settled), 'b'], ['Transactions', String(stats.count)], ['Pending', m(sum(Object.values(bal).filter((v) => v > 0))), 'o']] },
-      { kind: 'table', heading: 'Members & balances', cols: [{ h: 'Member', w: '34%' }, { h: 'Paid', right: true }, { h: 'Share', right: true }, { h: 'Balance', right: true }],
-        rows: members.map((mm) => [name.get(mm.id)!, m(contrib.get(mm.id)?.paid ?? 0), m(contrib.get(mm.id)?.share ?? 0), { v: sgn(bal[mm.id] ?? 0, cur), cls: balCls(bal[mm.id] ?? 0) }]) },
-      { kind: 'table', heading: 'Pending payments (suggested settlement)', cols: [{ h: 'From' }, { h: 'To' }, { h: 'Amount', right: true }],
-        rows: plan.map((x) => [name.get(x.from) ?? '?', name.get(x.to) ?? '?', { v: m(x.amount), cls: 'o' }]), empty: 'All settled up' },
+      { kind: 'kv', items: [['Total expenses', m(stats.spent)], ['Settled', m(stats.settled), 'b'], ['Transactions', String(stats.count)], ['Pending', m(sum(Object.values(bal).filter((v) => v > 0))), 'o'],
+        ['Running for', daysLabel(days)],
+        ...(hasI ? [['Interest', `${(g.interest!.rate / 100).toFixed(2).replace(/\.?0+$/, '')}% ${PERIOD_PER[g.interest!.period]}`], ['Interest unpaid', m(sum(Object.values(unpaid))), 'o']] as [string, string, string?][] : [])] },
+      { kind: 'table', heading: 'Members & balances', cols: [{ h: 'Member', w: '30%' }, { h: 'Paid', right: true }, { h: 'Share', right: true }, { h: 'Balance', right: true }, ...(hasI ? [{ h: 'Interest', right: true }] : [])],
+        rows: members.map((mm) => [name.get(mm.id)!, m(contrib.get(mm.id)?.paid ?? 0), m(contrib.get(mm.id)?.share ?? 0), { v: sgn(bal[mm.id] ?? 0, cur), cls: balCls(bal[mm.id] ?? 0) },
+          ...(hasI ? [unpaid[mm.id] ? { v: m(unpaid[mm.id]), cls: 'o' } : '—'] : [])]) },
+      { kind: 'table', heading: 'Pending payments (suggested settlement)', cols: [{ h: 'From' }, { h: 'To' }, { h: 'Pending for', w: '15%' }, { h: 'Amount', right: true }, ...(hasI ? [{ h: '+ Interest', right: true }, { h: 'Total', right: true }] : [])],
+        rows: plan.map((x) => [name.get(x.from) ?? '?', name.get(x.to) ?? '?', daysLabel(days), { v: m(x.amount), cls: 'o' },
+          ...(hasI ? [m(iFor(x.from, x.amount)), { v: m(x.amount + iFor(x.from, x.amount)), cls: 'o' }] : [])]), empty: 'All settled up' },
       { kind: 'table', heading: 'Completed settlements', cols: [{ h: 'Date', w: '16%' }, { h: 'Details' }, { h: 'Paid with', w: '16%' }, { h: 'Amount', right: true, w: '20%' }],
         rows: txns.filter((t) => t.kind === 'settlement' && t.status === 'active').map((t) => [fmtDate(t.date), t.description, t.payment_method || '—', { v: m(t.amount), cls: 'b' }]), empty: 'No settlements yet' },
       catTable, methodTable, whoHowTable, txnTable,
+      ...(R.listExchanges(groupId).length ? [{ kind: 'table', heading: 'Currency exchanges (for reference, not in totals)', cols: [{ h: 'Date', w: '13%' }, { h: 'Gave', right: true }, { h: 'Got', right: true }, { h: 'Rate', w: '22%' }, { h: 'Where / who', w: '24%' }],
+        rows: R.listExchanges(groupId).reverse().map((x) => [fmtDate(x.date), formatMoney(x.from_amt, x.from_cur), formatMoney(x.to_amt, x.to_cur), `1 ${x.to_cur} = ${Number((1 / R.exchangeRate(x)).toPrecision(6))} ${x.from_cur}`,
+          [x.location, x.person_id ? name.get(x.person_id) ?? R.getPerson(x.person_id)?.name : null].filter(Boolean).join(' · ') || '—']) } as Block] : []),
       { kind: 'table', heading: 'Final settlement summary', cols: [{ h: 'Member' }, { h: 'Status' }, { h: 'Amount', right: true }],
         rows: members.map((mm) => { const v = bal[mm.id] ?? 0; return [name.get(mm.id)!, { v: v > 0 ? 'To receive' : v < 0 ? 'To pay' : 'Settled', cls: v > 0 ? 'g' : v < 0 ? 'red' : 'b' }, { v: sgn(v, cur), cls: balCls(v) }]; }) },
+      // Then a new page per member with their own entries and categories.
+      ...members.flatMap((mm) => [{ kind: 'page', title: `${name.get(mm.id)} · own statement` } as Block, ...memberBlocks(groupId, mm.id)]),
     ],
   };
 }
 
+/** Days: open records count to today (the PDF date), settled ones to their last repayment. Interest column only when used. */
 function loanRows(ls: R.LoanSummary[], cur: string) {
-  const m = (v: number) => formatMoney(v, cur);
-  return ls.map((l) => [fmtDate(l.date), l.person_name, l.label || l.type, m(l.amount), { v: m(l.repaid), cls: 'b' }, { v: l.outstanding ? sgn(l.direction === 'out' ? l.outstanding : -l.outstanding, cur) : m(0), cls: l.outstanding ? (l.direction === 'out' ? 'g' : 'red') : 'b' }, l.due_date ? fmtDate(l.due_date) : '—', l.payment_method || '—']);
+  const m = (v: number) => formatMoney(v, cur), hasI = ls.some((l) => l.interest);
+  return ls.map((l) => [fmtDate(l.date), l.person_name, l.label || l.type, m(l.amount), { v: m(l.repaid), cls: 'b' }, { v: l.outstanding ? sgn(l.direction === 'out' ? l.outstanding : -l.outstanding, cur) : m(0), cls: l.outstanding ? (l.direction === 'out' ? 'g' : 'red') : 'b' },
+    ...(hasI ? [l.interest_due ? { v: m(l.interest_due), cls: 'o' } : '—'] : []), { v: String(l.days), cls: l.outstanding ? 'o' : '' }, l.due_date ? fmtDate(l.due_date) : '—', l.payment_method || '—']);
 }
-const LOAN_COLS = [{ h: 'Date', w: '12%' }, { h: 'Person', w: '17%' }, { h: 'Type', w: '10%' }, { h: 'Amount', right: true }, { h: 'Repaid', right: true }, { h: 'Outstanding', right: true }, { h: 'Due', w: '12%' }, { h: 'Paid with', w: '11%' }];
+const loanCols = (ls: R.LoanSummary[]) => [{ h: 'Date', w: '11%' }, { h: 'Person', w: '15%' }, { h: 'Type', w: '9%' }, { h: 'Amount', right: true }, { h: 'Repaid', right: true }, { h: 'Outstanding', right: true },
+  ...(ls.some((l) => l.interest) ? [{ h: 'Interest', right: true }] : []), { h: 'Days', right: true, w: '7%' }, { h: 'Due', w: '11%' }, { h: 'Paid with', w: '10%' }];
 
 /** Money given/taken and repaid, per payment method. */
 function loanMethodTable(ls: R.LoanSummary[], direction: 'out' | 'in', m: (v: number) => string): Block {
@@ -172,9 +232,11 @@ export function loansReportBlocks(direction: 'out' | 'in', currency: string) {
       { kind: 'kv', items: direction === 'out'
         ? [['Total lent', m(t.lent)], ['Received back', m(t.received), 'b'], ['Outstanding receivable', m(t.receivable), 'g'], ['Overdue', m(t.overdue), 'red']]
         : [['Total borrowed', m(t.borrowed)], ['Paid back', m(t.paid), 'b'], ['Outstanding payable', m(t.payable), 'red']] },
-      { kind: 'table', heading: 'Records', cols: LOAN_COLS, rows: loanRows(ls, currency) },
+      ...(ls.some((l) => l.interest_due) ? [{ kind: 'note', text: `Interest due on top: ${m(sum(ls.map((l) => l.interest_due)))}. Days = days since the money was given (to today, or to the last repayment when settled).` }] : [{ kind: 'note', text: 'Days = days since the money was given (to today, or to the last repayment when settled).' }]),
+      { kind: 'table', heading: 'Records', cols: loanCols(ls), rows: loanRows(ls, currency) },
       loanMethodTable(ls, direction, m),
     ] as Block[],
+    records: { kind: 'table', heading: 'Records', cols: loanCols(ls), rows: loanRows(ls, currency) } as Block,
   };
 }
 
@@ -188,7 +250,7 @@ export function personReportBlocks(personId: string, currency: string) {
     subtitle: `Person statement${p.phone ? ' · ' + p.phone : ''}`,
     blocks: [
       { kind: 'table', heading: 'Group balances', cols: [{ h: 'Group' }, { h: 'Balance', right: true }], rows: gb.map((g) => [g.name, { v: formatMoney(g.balance, g.currency, { sign: true }), cls: balCls(g.balance) }]), empty: 'Not in any group' },
-      { kind: 'table', heading: 'Personal lending & borrowing', cols: LOAN_COLS, rows: loanRows(ls, currency), empty: 'No personal records' },
+      { kind: 'table', heading: 'Personal lending & borrowing', cols: loanCols(ls), rows: loanRows(ls, currency), empty: 'No personal records' },
       { kind: 'table', heading: 'Activity', cols: [{ h: 'Date', w: '14%' }, { h: 'Description' }, { h: 'Group / Ledger', w: '20%' }, { h: 'Paid with', w: '13%' }, { h: 'Amount', right: true, w: '17%' }],
         rows: hist.map((h) => [fmtDate(h.date), h.description, h.src === 'txn' ? h.ctx : 'Personal', h.method || '—', { v: formatMoney(h.amount, h.currency ?? currency), cls: h.type === 'settlement' || h.src === 'payment' ? 'b' : '' }]) },
     ] as Block[],
@@ -221,10 +283,10 @@ export function fullStatementBlocks(currency: string) {
     subtitle: `${d.groups.length} groups · ${d.people} people`,
     blocks: [
       { kind: 'kv', items: [['You will receive', sgn(d.receivable, currency), 'g'], ['You owe', sgn(-d.payable, currency), 'red'], ['Net', sgn(d.receivable - d.payable, currency), balCls(d.receivable - d.payable)], ['Total group expenses', m(d.totalExpenses)]] },
-      { kind: 'table', heading: 'Groups', cols: [{ h: 'Group' }, { h: 'Members', right: true, w: '12%' }, { h: 'Total spent', right: true }, { h: 'Your balance', right: true }],
-        rows: d.groups.map((g) => [g.name, String(g.members), formatMoney(g.total_spent, g.currency), { v: formatMoney(g.my_balance, g.currency, { sign: true }), cls: balCls(g.my_balance) }]) },
-      { ...(lent.blocks[1] as any), heading: 'Lending' },
-      { ...(borrowed.blocks[1] as any), heading: 'Borrowing' },
+      { kind: 'table', heading: 'Groups', cols: [{ h: 'Group' }, { h: 'Members', right: true, w: '12%' }, { h: 'Days', right: true, w: '10%' }, { h: 'Total spent', right: true }, { h: 'Your balance', right: true }],
+        rows: d.groups.map((g) => [g.name, String(g.members), String(R.groupDays(g.id)), formatMoney(g.total_spent, g.currency), { v: formatMoney(g.my_balance, g.currency, { sign: true }), cls: balCls(g.my_balance) }]) },
+      { ...(lent.records as any), heading: 'Lending' },
+      { ...(borrowed.records as any), heading: 'Borrowing' },
     ] as Block[],
   };
 }

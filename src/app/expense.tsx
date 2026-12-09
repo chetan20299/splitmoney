@@ -3,9 +3,10 @@ import { View, Text, Pressable, TextInput, ScrollView } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Check, Minus, Plus, UserPlus } from '../ui/icons';
 import { useTheme, type, space, radius } from '../ui/theme';
-import { Screen, Card, Section, Chip, AmountInput, Field, DateField, Segmented, Avatar, Row, Button, act, GroupIcon, Empty, T, goBack, Toggle, Divider, MethodChips } from '../ui/kit';
+import { Screen, Card, Section, Chip, Field, DateField, Segmented, Avatar, Row, Button, act, GroupIcon, Empty, T, goBack, Toggle, Divider, MethodChips, InfoButton } from '../ui/kit';
 import * as R from '../db/repo';
-import { computeSplit, buildShares, billPart, SplitMode, Alloc } from '../core/split';
+import { computeSplit, buildShares, billPart, roundShares, ceilUnit, addFee, SplitMode, Alloc } from '../core/split';
+import { CurrencyAmount, useMoneyIn } from '../ui/currency';
 import { formatMoney, parseAmount, toInput, sum } from '../core/money';
 import { newId, today } from '../core/id';
 import { useSettings } from '../state/settings';
@@ -44,7 +45,13 @@ export default function ExpenseScreen() {
   const categories = R.CATEGORIES;
   const customs = useMemo(() => R.customCategories(), []);
 
-  const [amount, setAmount] = useState<number | null>(editing?.amount ?? null);
+  // Amount as paid, in any currency; `amount` is it in the group's currency. An edited entry's amount excludes its fee.
+  const money = useMoneyIn(group?.currency ?? 'INR', editing ? { amount: editing.amount - (editing.fee?.amount ?? 0), fx: editing.fx } : undefined, groupId);
+  const amount = money.converted;
+  // ATM / bank charges, entered in the same currency as the amount.
+  const [feeOn, setFeeOn] = useState(!!editing?.fee);
+  const [feeText, setFeeText] = useState(editing?.fee ? toInput(editing.fx?.fee ?? editing.fee.amount) : '');
+  const [feeMode, setFeeMode] = useState<'split' | 'payer'>(editing?.fee?.mode ?? 'split');
   const [description, setDescription] = useState(editing?.description ?? '');
   const [category, setCategory] = useState(editing?.category ?? 'food');
   const [date, setDate] = useState(editing?.date ?? today());
@@ -67,6 +74,7 @@ export default function ExpenseScreen() {
   const [outside, setOutside] = useState(false);
   const [people, setPeople] = useState(0);
   const [lendRest, setLendRest] = useState(false);
+  const [round, setRound] = useState(useSettings.getState().roundUp); // round figures (Settings default, per expense switch)
 
   // Switching group: default participants = everyone in that group.
   const switchGroup = (gid: string) => {
@@ -85,21 +93,30 @@ export default function ExpenseScreen() {
   const ourHeads = mode === 'shares' ? sum(parts.map(shareVal)) : parts.length; // a member's extra guest = one more share
   const heads = Math.max(people, ourHeads + 1); // at least one person from outside
   const bill = outside && amount && ourHeads > 0 ? billPart(amount, heads, ourHeads) : null;
-  const amt = outside ? bill?.ours ?? null : amount; // what this group records
+  const exactAmt = outside ? bill?.ours ?? null : amount;
+  // Round figures: not when each amount is typed (Amounts) or several people paid.
+  const roundable = round && mode !== 'exact' && !multiPay;
+  const amt = roundable && exactAmt ? ceilUnit(exactAmt) : exactAmt; // the expense itself, in the group's currency
+  const feeIn = feeOn ? parseAmount(feeText) : null; // as entered
+  const feeRaw = feeIn ? money.conv(feeIn) ?? 0 : 0;
+  const fee = roundable && feeRaw ? ceilUnit(feeRaw) : feeRaw;
+  const onlyPayer = feeMode === 'payer' && !multiPay;
+  const total = (amt ?? 0) + fee; // what this group records
 
   const calc = ((): { allocs?: Alloc[]; payers?: Alloc[]; error?: string; left?: number } => {
     const amount = amt;
-    if (!amount) return { error: outside ? 'Enter the total bill' : 'Enter an amount' };
+    if (!amount) return { error: !money.same && money.amount && !money.rate ? 'Enter the exchange rate' : outside ? 'Enter the total bill' : 'Enter an amount' };
+    if (feeOn && feeText && !feeIn) return { error: 'Check the ATM / bank charges' };
     if (!parts.length) return { error: 'Select who shares this' };
     let payers: Alloc[];
     if (multiPay) {
       payers = Object.entries(payAmts).map(([personId, v]) => ({ personId, amount: parseAmount(v) ?? -1 })).filter((x) => x.amount !== 0);
       if (payers.some((x) => x.amount < 0)) return { error: 'Check the paid amounts' };
-      const left = amount - sum(payers.map((x) => x.amount));
+      const left = total - sum(payers.map((x) => x.amount));
       if (left !== 0) return { error: left > 0 ? `${formatMoney(left, currency)} of the payment is unassigned` : `Payments exceed total by ${formatMoney(-left, currency)}` };
     } else {
       if (!payer) return { error: 'Select who paid' };
-      payers = [{ personId: payer, amount }];
+      payers = [{ personId: payer, amount: total }];
     }
     const val = (id: string) => {
       const s = inputs[id] ?? '';
@@ -111,7 +128,9 @@ export default function ExpenseScreen() {
     try {
       if (mode === 'exact') { const left = amount - sum(vals.map((v) => v.value)); if (left) return { error: left > 0 ? `${formatMoney(left, currency)} left to assign` : `Over by ${formatMoney(-left, currency)}`, payers, left }; }
       if (mode === 'percent') { const left = 10000 - sum(vals.map((v) => v.value)); if (left) return { error: left > 0 ? `${toInput(left)}% left to assign` : `Over by ${toInput(-left)}%`, payers }; }
-      return { allocs: computeSplit(amount, mode, vals), payers };
+      const allocs = computeSplit(amount, mode, vals);
+      const base = roundable ? roundShares(amount, allocs, payer) : allocs;
+      return { allocs: addFee(base, fee, onlyPayer ? payer : null, roundable ? { payer } : undefined), payers };
     } catch (e: any) { return { error: e.message, payers }; }
   })();
 
@@ -124,7 +143,8 @@ export default function ExpenseScreen() {
     // Keep the whole-bill maths with the expense so anyone can see how the group's part was worked out.
     const billNote = bill ? `Whole bill ${formatMoney(amount!, currency)} for ${heads} people (${formatMoney(bill.perHead, currency)} each). This group's part: ${ourHeads} of ${heads}. The other ${heads - ourHeads} paid ${formatMoney(bill.others, currency)} outside the group.` : '';
     const r = act(() => R.saveTxn({ id: txnId, groupId, kind, description: desc,
-      notes: [billNote, notes.split('\n').filter((l) => !l.startsWith('Whole bill ')).join('\n').trim()].filter(Boolean).join('\n'), amount: amt!, splitMode: mode, category, paymentMethod: method, date, shares }, { isNew: !editing }), editing ? 'Expense updated' : kind === 'refund' ? 'Refund recorded' : 'Expense added');
+      notes: [billNote, notes.split('\n').filter((l) => !l.startsWith('Whole bill ')).join('\n').trim()].filter(Boolean).join('\n'), amount: total, splitMode: mode, category, paymentMethod: method, date, shares,
+      fee: fee ? { amount: fee, mode: onlyPayer ? 'payer' : 'split' } : null, fx: money.fx(feeIn) }, { isNew: !editing }), editing ? 'Expense updated' : kind === 'refund' ? 'Refund recorded' : 'Expense added');
     setSaving(false);
     if (!r) return;
     useSettings.getState().set('lastGroupId', groupId);
@@ -159,7 +179,7 @@ export default function ExpenseScreen() {
 
       <Step n={editing ? 1 : 2} title="Amount & details">
         <Card>
-          <AmountInput value={amount} onChange={setAmount} currency={group?.currency ?? 'INR'} autoFocus={!editing} label={outside ? 'Total bill (everyone)' : 'Amount'} />
+          <CurrencyAmount m={money} autoFocus={!editing} label={outside ? 'Total bill (everyone)' : 'Amount'} />
           {/* Always offered, off by default: most bills are only the group's. */}
           {(
             <View style={{ gap: space.md, marginBottom: space.md }}>
@@ -183,6 +203,28 @@ export default function ExpenseScreen() {
               )}
             </View>
           )}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: space.md }}>
+            <View style={{ flex: 1 }}>
+              <Toggle label="Round figures" value={round} onChange={setRound}
+                sub={!round ? 'Off: exact amounts with paise' : mode === 'exact' ? 'Not used when you type each amount' : multiPay ? 'Not used with multiple payers'
+                  : exactAmt && amt !== exactAmt ? `${formatMoney(exactAmt, currency)} → ${formatMoney(amt!, currency)} · shares in whole numbers` : 'Shares in whole numbers; the payer covers the paise'} />
+            </View>
+            <InfoButton topic="round" />
+          </View>
+          <View style={{ gap: space.sm, marginBottom: space.md }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+              <View style={{ flex: 1 }}><Toggle label="ATM / bank charges" value={feeOn} onChange={setFeeOn} sub={feeOn ? undefined : 'Extra fee for withdrawing cash or paying abroad'} /></View>
+              <InfoButton topic="fee" />
+            </View>
+            {feeOn && (
+              <>
+                <Field label={`Charges (${money.currency})`} placeholder="e.g. 250" keyboardType="decimal-pad" value={feeText} maxLength={12}
+                  onChangeText={(t) => setFeeText(t.replace(/[^0-9.]/g, ''))} error={feeText && !feeIn ? 'Enter a valid amount (max 2 decimals)' : null} />
+                {!multiPay && <Segmented value={feeMode} onChange={setFeeMode} options={[{ value: 'split', label: 'Split like the expense' }, { value: 'payer', label: `Only ${payer ? nameOf(payer) : 'the payer'}` }]} />}
+                <T v="caption" color={c.sub}>{fee ? `${formatMoney(fee, currency)} added: ${onlyPayer ? `${payer ? nameOf(payer) : 'the payer'} pays all of it` : 'everyone pays it in proportion to their share'} · total ${formatMoney(total, currency)}` : multiPay ? 'Split like the expense (several people paid).' : 'Choose who pays the charges.'}</T>
+              </>
+            )}
+          </View>
           <Field label="What was it for?" placeholder={kind === 'refund' ? 'e.g. Hotel deposit returned' : 'e.g. Dinner at Marina'} value={description} onChangeText={setDescription} maxLength={120} />
           <Text style={[type.caption, { color: c.sub, fontWeight: '600', marginTop: space.md, marginBottom: space.sm }]}>Category</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>

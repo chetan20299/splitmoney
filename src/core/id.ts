@@ -24,3 +24,21 @@ export function periodRange(kind: string, d = new Date()): { from?: string; to?:
   if (kind === 'year') return { from: `${d.getFullYear()}-01-01` };
   return {};
 }
+
+const addDays = (ymd: string, n: number) => { const d = new Date(ymd + 'T00:00:00'); d.setDate(d.getDate() + n); return toYmd(d); };
+/** Every day from..to (inclusive). */
+export function daysOf(from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) out.push(d);
+  return out;
+}
+/** Day / week (Monday–Sunday) / month containing `base`, moved `offset` periods back (−) or forward (+). */
+export function periodOf(view: 'day' | 'week' | 'month', offset: number, base = today()): { from: string; to: string } {
+  if (view === 'day') { const d = addDays(base, offset); return { from: d, to: d }; }
+  const b = new Date(base + 'T00:00:00');
+  if (view === 'week') {
+    const mon = addDays(base, -((b.getDay() + 6) % 7) + offset * 7);
+    return { from: mon, to: addDays(mon, 6) };
+  }
+  return { from: toYmd(new Date(b.getFullYear(), b.getMonth() + offset, 1)), to: toYmd(new Date(b.getFullYear(), b.getMonth() + offset + 1, 0)) };
+}

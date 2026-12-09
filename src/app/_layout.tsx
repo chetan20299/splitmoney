@@ -3,19 +3,22 @@ import { AppState, View, Text } from 'react-native';
 import { Stack, router } from 'expo-router';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { openStore, onPersistError, flushed } from '../db/store';
-import { getSelf } from '../db/repo';
-import { useSettings } from '../state/settings';
+import { getSelf, dueReminders, snoozeDue } from '../db/repo';
+import { useSettings, fmtDate } from '../state/settings';
 import { useTheme, type, space } from '../ui/theme';
-import { Button, Logo, ToastHost, DialogHost, showError } from '../ui/kit';
+import { Button, Logo, ToastHost, DialogHost, showError, useDialog } from '../ui/kit';
 import { unlock } from '../services/lock';
 import { PdfHost } from '../ui/pdfSheet';
+import { ensureRates } from '../services/rates';
 import { warmPdf } from '../services/pdfFile';
 import { BRAND } from '../config/brand';
+import { formatMoney } from '../core/money';
 
 // Load the local database from IndexedDB once, before any screen reads it.
 let boot: Promise<void> | null = null;
 const start = () => (boot ??= openStore().then(() => {
   useSettings.getState().load();
+  ensureRates(useSettings.getState().currency).then(() => useSettings.getState().bump(), () => {}); // today's rates for Home totals across currencies (once a day)
   onPersistError((e) => { console.warn(e); showError(new Error('save failed')); });
   if ('serviceWorker' in navigator && !__DEV__) {
     const updating = !!navigator.serviceWorker.controller; // false on the very first install
@@ -70,6 +73,9 @@ function App() {
   const appLock = useSettings((s) => s.appLock);
   const [locked, setLocked] = useState(appLock);
   const bg = useRef(0);
+  const lockedRef = useRef(locked);
+  useEffect(() => { lockedRef.current = locked; }, [locked]);
+  const ask = () => { if (!lockedRef.current) askDue(); }; // never over the lock screen
 
   // Browser chrome, iOS status bar area and overscroll follow the app theme.
   useEffect(() => {
@@ -90,8 +96,10 @@ function App() {
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'background') bg.current = Date.now();
       if (s === 'active' && useSettings.getState().appLock && Date.now() - bg.current > 60_000) setLocked(true);
+      if (s === 'active') setTimeout(ask, 1200);
     });
-    return () => sub.remove();
+    const t = setTimeout(ask, 1800);
+    return () => { sub.remove(); clearTimeout(t); };
   }, []);
 
   return (
@@ -105,9 +113,27 @@ function App() {
       <ToastHost />
       <PdfHost />
       <DialogHost />
-      {locked && <LockScreen onUnlock={() => setLocked(false)} />}
+      {locked && <LockScreen onUnlock={() => { setLocked(false); setTimeout(askDue, 600); }} />}
     </View>
   );
+}
+
+/** The day you expected money has come: ask whether it arrived (one at a time; each answer waits until tomorrow). */
+function askDue() {
+  if (useDialog.getState().d || !getSelf() || document.visibilityState === 'hidden') return;
+  const d = dueReminders()[0];
+  if (!d) return;
+  const total = formatMoney(d.amount + d.interest, d.currency ?? useSettings.getState().currency);
+  const later = () => snoozeDue(d.key);
+  useDialog.getState().open({
+    title: `Did ${d.name} pay you?`,
+    message: `${total}${d.groupName ? ` in ${d.groupName}` : ''} was expected by ${fmtDate(d.date)}${d.interest ? ' (interest included)' : ''}. Has it come in?`,
+    buttons: [
+      { text: 'Later', style: 'cancel', onPress: later },
+      { text: 'Not yet', style: 'cancel', onPress: () => { later(); router.push(d.loanId ? { pathname: '/remind', params: { loanId: d.loanId } } : { pathname: '/remind', params: { groupId: d.groupId!, personId: d.personId } }); } },
+      { text: 'Received', onPress: () => { later(); router.push(d.loanId ? `/loan/${d.loanId}` : { pathname: '/settle', params: { groupId: d.groupId!, from: d.personId } }); } },
+    ],
+  });
 }
 
 function LockScreen({ onUnlock }: { onUnlock: () => void }) {

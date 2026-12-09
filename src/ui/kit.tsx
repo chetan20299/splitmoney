@@ -9,10 +9,12 @@ import Svg, { Circle, Rect } from 'react-native-svg';
 import { Logo } from './logo';
 import {
   ChevronLeft, Check, Users, Plane, Home, Briefcase, Building2, ShoppingBag, User, Sparkles, Utensils, Car, Heart, PartyPopper, GraduationCap, Calendar,
-  ArrowDownLeft, ArrowUpRight, Handshake, RotateCcw, SlidersHorizontal, Receipt, Ban, ChevronRight, X,
+  ArrowDownLeft, ArrowUpRight, Handshake, RotateCcw, SlidersHorizontal, Receipt, Ban, ChevronRight, X, Info,
 } from './icons';
+import { helpTopic } from '../config/help';
+import { Interest, InterestPeriod, PERIOD_LABEL } from '../core/interest';
 import { useTheme, type, space, radius, shadow } from './theme';
-import { formatMoney, parseAmount, toInput, CURRENCIES } from '../core/money';
+import { formatMoney, parseAmount, toInput, currencySymbol } from '../core/money';
 import { fmtDate, useSettings } from '../state/settings';
 import { create } from 'zustand';
 import { toYmd } from '../core/id';
@@ -275,7 +277,7 @@ export function AmountInput({ value, onChange, currency, autoFocus, label = 'Amo
     <View style={{ alignItems: 'center', paddingVertical: space.sm, maxWidth: '100%' }}>
       <Text style={[type.micro, { color: c.sub }]}>{label}</Text>
       <View style={[st.row, { gap: 4, marginTop: 4, maxWidth: '100%', borderBottomWidth: 2, borderColor: focus ? c.primary : 'transparent', paddingHorizontal: 6 }]}>
-        <Text style={[type.display, { color: c.sub, fontSize: size - 4 }]}>{CURRENCIES[currency]?.symbol.trim() ?? currency}</Text>
+        <Text style={[type.display, { color: c.sub, fontSize: size - 4 }]}>{currencySymbol(currency).trim()}</Text>
         <TextInput value={text} autoFocus={autoFocus} keyboardType="decimal-pad" inputMode="decimal" placeholder="0" placeholderTextColor={c.faint} accessibilityLabel={label}
           onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
           onChangeText={(t) => { const clean = t.replace(/[^0-9.]/g, ''); setText(clean); onChange(parseAmount(clean)); }}
@@ -366,6 +368,67 @@ export function Toggle({ label, value, onChange, sub }: { label: string; value: 
         <Animated.View style={[{ width: 22, height: 22, borderRadius: 11, backgroundColor: '#fff' }, knob]} />
       </View>
     </Pressable>
+  );
+}
+
+/** Explanation of one help topic, with its examples. */
+export function HelpBody({ id }: { id: string }) {
+  const c = useTheme();
+  const t = helpTopic(id);
+  return (
+    <View style={{ gap: space.md }}>
+      {t.body.map((b, i) => <Text key={i} style={[type.body, { color: c.text }]}>{b}</Text>)}
+      {!!t.examples?.length && (
+        <View style={{ borderRadius: radius.md, backgroundColor: c.primarySoft, padding: space.md, gap: 6 }}>
+          <Text style={[type.micro, { color: c.primary }]}>{t.examples.length > 1 ? 'Examples' : 'Example'}</Text>
+          {t.examples.map((e, i) => <Text key={i} style={[type.caption, { color: c.text }]}>• {e}</Text>)}
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** Small ⓘ that opens a sheet explaining a feature with examples. */
+export function InfoButton({ topic }: { topic: string }) {
+  const c = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Pressable onPress={() => setOpen(true)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`How ${helpTopic(topic).title.toLowerCase()} works`}
+        style={({ pressed }) => ({ width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: c.primarySoft, opacity: pressed ? 0.6 : 1 })}>
+        <Info size={16} color={c.primary} />
+      </Pressable>
+      <Sheet visible={open} onClose={() => setOpen(false)} title={helpTopic(topic).title} footer={<Button title="Got it" onPress={() => setOpen(false)} />}>
+        <HelpBody id={topic} />
+      </Sheet>
+    </>
+  );
+}
+
+/** Interest on/off, rate (up to 2 decimals), how often, and from which date. Off = null. */
+export function InterestFields({ value, onChange, defaultFrom, sub }: { value: Interest | null; onChange: (v: Interest | null) => void; defaultFrom: string; sub?: string }) {
+  const c = useTheme();
+  const [rate, setRate] = useState(value ? toInput(value.rate) : '');
+  const set = (p: Partial<Interest>) => onChange({ rate: value?.rate ?? 0, period: value?.period ?? 'month', from: value?.from ?? defaultFrom, ...p });
+  return (
+    <View style={{ gap: space.md }}>
+      <View style={[st.row, { gap: space.sm }]}>
+        <View style={{ flex: 1 }}><Toggle label="Add interest" sub={value ? undefined : sub ?? 'Off. Turn on to charge interest on what is pending.'} value={!!value} onChange={(on) => { if (on) { set({ rate: parseAmount(rate) ?? 0 }); } else onChange(null); }} /></View>
+        <InfoButton topic="interest" />
+      </View>
+      {value && (
+        <>
+          <Field label="Interest rate (%)" placeholder="e.g. 1.5" keyboardType="decimal-pad" value={rate} maxLength={6}
+            onChangeText={(t) => { const v = t.replace(/[^0-9.]/g, ''); setRate(v); set({ rate: parseAmount(v) ?? 0 }); }}
+            error={rate && parseAmount(rate) == null ? 'Use up to 2 decimals, e.g. 1.25' : value.rate > 10000 ? 'At most 100%' : null} />
+          <Text style={[type.caption, { color: c.sub, fontWeight: '600' }]}>Added every</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {(Object.keys(PERIOD_LABEL) as InterestPeriod[]).map((k) => <Chip key={k} label={PERIOD_LABEL[k]} selected={value.period === k} onPress={() => set({ period: k })} />)}
+          </View>
+          <DateField label="Interest starts from" value={value.from} onChange={(d) => d && set({ from: d })} />
+        </>
+      )}
+    </View>
   );
 }
 

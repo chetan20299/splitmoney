@@ -1,14 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { FlatList, View, TextInput, Text, ScrollView } from 'react-native';
-import { Search, SlidersHorizontal, X } from '../../ui/icons';
-import { useTheme, type, space, radius } from '../../ui/theme';
-import { Screen, Chip, IconButton, Sheet, Empty, Section, DateField, Field, Button, Segmented, ErrorState, Row } from '../../ui/kit';
-import { TxnRow } from '../../ui/rows';
-import { useData } from '../../state/useData';
-import { HistoryFilter, listHistory, listGroups, listPeople, PAYMENT_METHODS, CATEGORIES, customCategories } from '../../db/repo';
-import { parseAmount } from '../../core/money';
-import { periodRange as period } from '../../core/id';
-import { monthLabel } from '../../state/settings';
+import { Search, SlidersHorizontal, X } from '../ui/icons';
+import { useTheme, type, space, radius } from '../ui/theme';
+import { Screen, Chip, IconButton, Sheet, Empty, Section, DateField, Field, Button, Segmented, ErrorState, Row } from '../ui/kit';
+import { TxnRow } from '../ui/rows';
+import { useData } from '../state/useData';
+import { HistoryFilter, listHistory, listGroups, listPeople, PAYMENT_METHODS, CATEGORIES, customCategories } from '../db/repo';
+import { parseAmount } from '../core/money';
+import { periodRange as period } from '../core/id';
+import { monthLabel } from '../state/settings';
 
 const PAGE = 50;
 const TYPES = [
@@ -49,7 +49,7 @@ export default function TransactionsScreen() {
   }, [data]);
 
   return (
-    <Screen title="Transactions" back={false} large scroll={false}
+    <Screen title="All activity" subtitle="Groups and Personal, newest first" scroll={false}
       right={<View><IconButton icon={<SlidersHorizontal size={20} color={active ? '#fff' : c.text} />} tint={active ? c.primary : undefined} onPress={openSheet} label="Filters" />
         {active > 0 && <View style={{ position: 'absolute', top: -4, right: -4, backgroundColor: c.orange, borderRadius: 9, minWidth: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>{active}</Text></View>}</View>}>
       <View style={{ paddingHorizontal: space.lg, gap: space.sm }}>

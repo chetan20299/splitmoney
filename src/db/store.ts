@@ -10,15 +10,19 @@ export type Row = Record<string, any>;
 // table, or data already on users' devices would be read into the wrong fields. __tests__/schemaCompat.test.ts enforces this.
 export const SCHEMA = {
   people: ['id', 'name', 'phone', 'notes', 'image_uri', 'is_self', 'source_id', 'created_at', 'updated_at'],
-  groups: ['id', 'name', 'description', 'category', 'icon', 'color', 'currency', 'archived', 'source_group_id', 'created_at', 'updated_at', 'mem'],
-  transactions: ['id', 'group_id', 'kind', 'description', 'notes', 'amount', 'split_mode', 'category', 'payment_method', 'date', 'status', 'source_id', 'created_at', 'updated_at', 'shr'],
-  loans: ['id', 'person_id', 'direction', 'type', 'label', 'amount', 'date', 'due_date', 'description', 'notes', 'payment_method', 'source_id', 'created_at', 'updated_at'],
-  loan_payments: ['id', 'loan_id', 'kind', 'amount', 'date', 'note', 'payment_method', 'created_at'],
+  groups: ['id', 'name', 'description', 'category', 'icon', 'color', 'currency', 'archived', 'source_group_id', 'created_at', 'updated_at', 'mem', 'interest'],
+  transactions: ['id', 'group_id', 'kind', 'description', 'notes', 'amount', 'split_mode', 'category', 'payment_method', 'date', 'status', 'source_id', 'created_at', 'updated_at', 'shr', 'fx', 'fee'],
+  loans: ['id', 'person_id', 'direction', 'type', 'label', 'amount', 'date', 'due_date', 'description', 'notes', 'payment_method', 'source_id', 'created_at', 'updated_at', 'interest', 'fx'],
+  loan_payments: ['id', 'loan_id', 'kind', 'amount', 'date', 'note', 'payment_method', 'created_at', 'fx'],
   attachments: ['id', 'owner_type', 'owner_id', 'uri', 'created_at'],
   audit_log: ['id', 'entity', 'entity_id', 'action', 'snapshot', 'at'],
   import_history: ['id', 'checksum', 'scope', 'source_group_id', 'local_group_id', 'mode', 'summary', 'at'],
   export_history: ['id', 'scope', 'group_id', 'format', 'file_name', 'at'],
   settings: ['key', 'value'],
+  // My Spends: your own day-to-day spending, separate from groups and the personal ledger.
+  spends: ['id', 'date', 'amount', 'currency', 'category', 'method', 'note', 'fx', 'created_at', 'updated_at'],
+  // Currency exchanged on a trip (e.g. ₹50,000 → $600 at the airport): a note for reference, never part of any total.
+  exchanges: ['id', 'group_id', 'date', 'from_cur', 'from_amt', 'to_cur', 'to_amt', 'person_id', 'location', 'note', 'created_at', 'updated_at'],
 } as const;
 export type TableName = keyof typeof SCHEMA;
 const NAMES = Object.keys(SCHEMA) as TableName[];
@@ -132,7 +136,7 @@ export const flushed = () => { schedule(); return chain.then(flush); };
 
 /** Load everything from IndexedDB into memory. Call once before the first render. */
 export async function openStore() {
-  idb = await req(Object.assign(indexedDB.open(DB_NAME, 1), {
+  idb = await req(Object.assign(indexedDB.open(DB_NAME, 2) /* 2: + spends, exchanges */, {
     onupgradeneeded: (e: IDBVersionChangeEvent) => {
       const d = (e.target as IDBOpenDBRequest).result;
       for (const n of NAMES) if (!d.objectStoreNames.contains(n)) d.createObjectStore(n);

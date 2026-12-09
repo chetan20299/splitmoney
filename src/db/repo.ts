@@ -1,19 +1,27 @@
 import { all, get, put, del, tx, version, nextAuditId, count } from './store';
 import { newId, nowIso, today, isYmd } from '../core/id';
 import { Share, SplitMode, TxnKind, validateShares } from '../core/split';
-import { sum } from '../core/money';
+import { sum, formatMoney } from '../core/money';
+import { toCurrency } from '../services/rates';
+import { Interest, accrue, interestError, daysBetween } from '../core/interest';
 
 export class UserError extends Error {}
 
 /* ---------------- types ---------------- */
 export type Person = { id: string; name: string; phone: string | null; notes: string | null; image_uri: string | null; is_self: number; source_id?: string | null; created_at: string; updated_at: string };
 export type Member = { person_id: string; joined_at: string };
-export type Group = { id: string; name: string; description: string | null; category: string; icon: string; color: string; currency: string; archived: number; source_group_id: string | null; created_at: string; updated_at: string; mem: Member[] };
+export type Group = { id: string; name: string; description: string | null; category: string; icon: string; color: string; currency: string; archived: number; source_group_id: string | null; created_at: string; updated_at: string; mem: Member[]; interest?: Interest | null };
 export type ShareRow = Share & { input: number | null };
-export type Txn = { id: string; group_id: string; kind: TxnKind; description: string; notes: string | null; amount: number; split_mode: SplitMode; category: string | null; payment_method: string | null; date: string; status: 'active' | 'cancelled'; source_id: string | null; created_at: string; updated_at: string; shr: ShareRow[] };
-export type Loan = { id: string; person_id: string; direction: 'out' | 'in'; type: LoanType; label: string | null; amount: number; date: string; due_date: string | null; description: string | null; notes: string | null; payment_method: string | null; source_id?: string | null; created_at: string; updated_at: string };
+/** Entered in another currency: the original amount (and fee) in that currency and the rate used: 1 currency = rate × the record's currency. */
+export type Fx = { currency: string; amount: number; fee?: number; rate: number };
+/** ATM / bank charge included in an expense's amount: split like the expense, or paid only by the payer. */
+export type Fee = { amount: number; mode: 'split' | 'payer' };
+export type Exchange = { id: string; group_id: string; date: string; from_cur: string; from_amt: number; to_cur: string; to_amt: number; person_id: string | null; location: string | null; note: string | null; created_at: string; updated_at: string };
+export type Spend = { id: string; date: string; amount: number; currency: string; category: string | null; method: string | null; note: string | null; fx?: Fx | null; created_at: string; updated_at: string };
+export type Txn = { id: string; group_id: string; kind: TxnKind; description: string; notes: string | null; amount: number; split_mode: SplitMode; category: string | null; payment_method: string | null; date: string; status: 'active' | 'cancelled'; source_id: string | null; created_at: string; updated_at: string; shr: ShareRow[]; fx?: Fx | null; fee?: Fee | null };
+export type Loan = { id: string; person_id: string; direction: 'out' | 'in'; type: LoanType; label: string | null; amount: number; date: string; due_date: string | null; description: string | null; notes: string | null; payment_method: string | null; source_id?: string | null; created_at: string; updated_at: string; interest?: Interest | null; fx?: Fx | null };
 export type LoanType = 'lend' | 'borrow' | 'credit' | 'debit' | 'advance' | 'custom';
-export type LoanPayment = { id: string; loan_id: string; kind: 'repayment' | 'refund' | 'adjustment'; amount: number; date: string; note: string | null; payment_method: string | null; created_at: string };
+export type LoanPayment = { id: string; loan_id: string; kind: 'repayment' | 'refund' | 'adjustment' | 'interest'; amount: number; date: string; note: string | null; payment_method: string | null; created_at: string; fx?: Fx | null };
 export type Attachment = { id: string; owner_type: 'transaction' | 'loan' | 'person'; owner_id: string; uri: string; created_at: string };
 
 // Ids are stored on transactions: never rename or remove one (old records still use them). Add new ones freely.
@@ -36,7 +44,7 @@ export function cleanCategory(v: string | null | undefined): string | null {
 /** Custom categories already used, most used first. */
 export function customCategories(): string[] {
   const n = new Map<string, number>();
-  for (const t of all<Txn>('transactions')) if (t.category && !isCategory(t.category)) n.set(t.category, (n.get(t.category) ?? 0) + 1);
+  for (const t of [...all<Txn>('transactions').filter((x) => x.kind !== 'adjustment'), ...all<Spend>('spends')]) if (t.category && !isCategory(t.category)) n.set(t.category, (n.get(t.category) ?? 0) + 1);
   return [...n].sort((a, b) => b[1] - a[1]).map(([k]) => k);
 }
 
@@ -60,7 +68,8 @@ type Index = {
   txnsByGroup: Map<string, Txn[]>;
   bal: Map<string, Map<string, number>>; // group -> person -> balance (active txns only)
   payments: Map<string, LoanPayment[]>;
-  repaid: Map<string, number>;
+  repaid: Map<string, number>; // principal paid back (interest payments excluded)
+  interestPaid: Map<string, number>;
   history?: { day: string; rows: (HistoryRow & { created_at: string })[] };
 };
 let ix: Index | null = null;
@@ -73,12 +82,13 @@ function idx(): Index {
     const g = bal.get(t.group_id) ?? bal.set(t.group_id, new Map()).get(t.group_id)!;
     for (const s of t.shr) g.set(s.personId, (g.get(s.personId) ?? 0) + signed(t.kind, s));
   }
-  const payments = new Map<string, LoanPayment[]>(), repaid = new Map<string, number>();
+  const payments = new Map<string, LoanPayment[]>(), repaid = new Map<string, number>(), interestPaid = new Map<string, number>();
   for (const p of all<LoanPayment>('loan_payments')) {
     (payments.get(p.loan_id) ?? payments.set(p.loan_id, []).get(p.loan_id)!).push(p);
-    repaid.set(p.loan_id, (repaid.get(p.loan_id) ?? 0) + p.amount);
+    const m = p.kind === 'interest' ? interestPaid : repaid;
+    m.set(p.loan_id, (m.get(p.loan_id) ?? 0) + p.amount);
   }
-  return (ix = { v: version(), txnsByGroup, bal, payments, repaid });
+  return (ix = { v: version(), txnsByGroup, bal, payments, repaid, interestPaid });
 }
 export const groupTxns = (groupId: string) => idx().txnsByGroup.get(groupId) ?? [];
 
@@ -150,16 +160,19 @@ export const getGroup = (id: string) => get<Group>('groups', id);
 export const groupMembers = (id: string) =>
   (getGroup(id)?.mem ?? []).map((m) => getPerson(m.person_id)).filter((p): p is Person => !!p).sort(byPerson);
 
-export function saveGroup(g: { id?: string; name: string; description?: string | null; category: string; icon: string; color: string; currency: string; memberIds: string[] }): string {
+export function saveGroup(g: { id?: string; name: string; description?: string | null; category: string; icon: string; color: string; currency: string; memberIds: string[]; interest?: Interest | null }): string {
   const name = g.name.trim();
   if (!name) throw new UserError('Group name is required');
   if (name.length > 60) throw new UserError('Group name is too long');
   if (!/^#[0-9A-Fa-f]{6}$/.test(g.color)) throw new UserError('Invalid colour');
   if (g.memberIds.length < 1) throw new UserError('Add at least one member');
+  const ie = g.interest && interestError(g.interest);
+  if (ie) throw new UserError(ie);
   const t = nowIso();
   return tx(() => {
     const ex = g.id ? getGroup(g.id) : undefined;
-    const fields = { name, description: nn(g.description), category: g.category, icon: g.icon, color: g.color, currency: g.currency, updated_at: t };
+    const fields = { name, description: nn(g.description), category: g.category, icon: g.icon, color: g.color, currency: g.currency, updated_at: t,
+      interest: g.interest === undefined ? ex?.interest ?? null : g.interest };
     if (ex) {
       put('groups', { ...ex, ...fields });
       const current = new Set(ex.mem.map((m) => m.person_id));
@@ -199,6 +212,7 @@ export function deleteGroup(id: string) {
   if (!g) return;
   tx(() => {
     for (const t of groupTxns(id)) deleteTxnRow(t.id);
+    for (const x of listExchanges(id)) del('exchanges', x.id);
     del('groups', id);
     audit('group', id, 'delete', g);
   });
@@ -235,10 +249,55 @@ export function groupContributions(groupId: string) {
   return [...m.values()].sort((a, b) => (a.person_id < b.person_id ? -1 : 1));
 }
 
+/** The day a group started: when it was created, or its earliest entry if that is older (imported groups). */
+export function groupStart(groupId: string): string {
+  const g = getGroup(groupId);
+  const first = groupStats(groupId).first, made = g?.created_at.slice(0, 10) ?? today();
+  return first && first < made ? first : made;
+}
+/** Days since the group started, up to `day` (today, or the day a report is made). */
+export const groupDays = (groupId: string, day = today()) => Math.max(0, daysBetween(groupStart(groupId), day));
+
+export const isInterestTxn = (t: { kind: string; category: string | null }) => t.kind === 'adjustment' && t.category === 'interest';
+
+/**
+ * Unpaid interest per member who owes the group (group interest on). Each day a member owes money, interest
+ * builds on what they owe; interest already charged (when settling) is taken off.
+ */
+export function groupInterest(groupId: string, day = today()): Record<string, number> {
+  const g = getGroup(groupId);
+  if (!g?.interest) return {};
+  const ev = new Map<string, { date: string; delta: number }[]>(), charged = new Map<string, number>();
+  for (const t of groupTxns(groupId)) {
+    if (t.status !== 'active') continue;
+    for (const s of t.shr) {
+      (ev.get(s.personId) ?? ev.set(s.personId, []).get(s.personId)!).push({ date: t.date, delta: -signed(t.kind, s) }); // + = owes more
+      if (isInterestTxn(t)) charged.set(s.personId, (charged.get(s.personId) ?? 0) + s.owed);
+    }
+  }
+  const out: Record<string, number> = {};
+  for (const [pid, e] of ev) {
+    const v = accrue(e, g.interest, day) - (charged.get(pid) ?? 0);
+    if (v > 0) out[pid] = v;
+  }
+  return out;
+}
+
+/** Settle with interest: records the interest (from owes it to to) and one payment covering both, all or nothing. */
+export function settleWithInterest(p: { id?: string; groupId: string; from: string; to: string; amount: number; interest: number; date: string; paymentMethod?: string | null; notes?: string | null; fx?: Fx | null }) {
+  if (!Number.isInteger(p.interest) || p.interest <= 0) return recordSettlement(p);
+  const names = [getPerson(p.from)?.name, getPerson(p.to)?.name];
+  return tx(() => {
+    saveTxn({ id: p.id ? p.id + 'i' : undefined, groupId: p.groupId, kind: 'adjustment', description: `Interest · ${names[0]} → ${names[1]}`, amount: p.interest, splitMode: 'exact', category: 'interest', date: p.date,
+      shares: [{ personId: p.to, paid: p.interest, owed: 0 }, { personId: p.from, paid: 0, owed: p.interest }] }, { isNew: true });
+    return recordSettlement({ ...p, amount: p.amount + p.interest, fx: null }); // with interest added the original-currency amount no longer matches
+  });
+}
+
 /* ---------------- transactions ---------------- */
 export type TxnInput = {
   id?: string; groupId: string; kind: TxnKind; description: string; notes?: string | null; amount: number; splitMode: SplitMode;
-  category?: string | null; paymentMethod?: string | null; date: string; shares: (Share & { input?: number | null })[];
+  category?: string | null; paymentMethod?: string | null; date: string; shares: (Share & { input?: number | null })[]; fx?: Fx | null; fee?: Fee | null;
 };
 
 /** Insert or update a group transaction atomically. Passing a pre-generated id makes it idempotent (double-tap safe). */
@@ -250,6 +309,8 @@ export function saveTxn(t: TxnInput, opts: { isNew: boolean }): string {
   const err = validateShares(t.kind, t.amount, t.shares);
   if (err) throw new UserError(err);
   const category = cleanCategory(t.category);
+  fxCheck(t.fx);
+  if (t.fee && (!Number.isInteger(t.fee.amount) || t.fee.amount <= 0 || t.fee.amount >= t.amount)) throw new UserError('Check the ATM / bank charges');
   const g = getGroup(t.groupId);
   if (!g) throw new UserError('Group not found');
   const members = new Set(g.mem.map((m) => m.person_id));
@@ -260,7 +321,7 @@ export function saveTxn(t: TxnInput, opts: { isNew: boolean }): string {
   return tx(() => {
     const existing = getTxn(id);
     if (existing && opts.isNew) return id; // duplicate submit: already saved
-    const fields = { kind: t.kind, description, notes: nn(t.notes), amount: t.amount, split_mode: t.splitMode, category, payment_method: nn(t.paymentMethod), date: t.date, updated_at: ts, shr };
+    const fields = { kind: t.kind, description, notes: nn(t.notes), amount: t.amount, split_mode: t.splitMode, category, payment_method: nn(t.paymentMethod), date: t.date, updated_at: ts, shr, fx: t.fx ?? null, fee: t.fee ?? null };
     if (existing) {
       if (existing.group_id !== t.groupId) throw new UserError('A transaction cannot move between groups');
       audit('transaction', id, 'update', existing);
@@ -272,6 +333,12 @@ export function saveTxn(t: TxnInput, opts: { isNew: boolean }): string {
     return id;
   });
 }
+
+function fxCheck(fx?: Fx | null) {
+  if (fx && (!/^[A-Z]{3}$/.test(fx.currency) || !Number.isInteger(fx.amount) || fx.amount <= 0 || !(fx.rate > 0) || !isFinite(fx.rate))) throw new UserError('Check the amount and exchange rate');
+}
+/** "VND 500,000 @ 0.003564" for an entry made in another currency (code, not symbol: PDF fonts lack most symbols). */
+export const fxLabel = (fx?: Fx | null) => (fx ? `${fx.currency} ${((fx.amount + (fx.fee ?? 0)) / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })} @ ${+fx.rate.toPrecision(4)}` : null);
 
 export const getTxn = (id: string) => get<Txn>('transactions', id);
 export const getShares = (id: string): ShareRow[] => (getTxn(id)?.shr ?? []).map((s) => ({ ...s }));
@@ -299,11 +366,11 @@ export function deleteTxn(id: string) {
   });
 }
 
-export function recordSettlement(p: { id?: string; groupId: string; from: string; to: string; amount: number; date: string; paymentMethod?: string | null; notes?: string | null }) {
+export function recordSettlement(p: { id?: string; groupId: string; from: string; to: string; amount: number; date: string; paymentMethod?: string | null; notes?: string | null; fx?: Fx | null }) {
   const names = [getPerson(p.from)?.name, getPerson(p.to)?.name];
   return saveTxn({
     id: p.id, groupId: p.groupId, kind: 'settlement', description: `${names[0]} paid ${names[1]}`, notes: p.notes, amount: p.amount,
-    splitMode: 'exact', paymentMethod: p.paymentMethod, date: p.date,
+    splitMode: 'exact', paymentMethod: p.paymentMethod, date: p.date, fx: p.fx,
     shares: [{ personId: p.from, paid: p.amount, owed: 0 }, { personId: p.to, paid: 0, owed: p.amount }],
   }, { isNew: true });
 }
@@ -316,14 +383,18 @@ export const addAttachment = (ownerType: Attachment['owner_type'], ownerId: stri
 export const deleteAttachment = (id: string) => del('attachments', id);
 
 /* ---------------- loans (personal ledger) ---------------- */
-export type LoanSummary = Loan & { person_name: string; repaid: number; outstanding: number; overdue: number };
+export type LoanSummary = Loan & { person_name: string; repaid: number; outstanding: number; overdue: number; interest_due: number; days: number };
 export const DIRECTION: Record<LoanType, 'out' | 'in'> = { lend: 'out', advance: 'out', debit: 'out', borrow: 'in', credit: 'in', custom: 'out' };
 
 function summarize(l: Loan, day = today()): LoanSummary | undefined {
   const p = getPerson(l.person_id);
   if (!p) return undefined;
-  const repaid = idx().repaid.get(l.id) ?? 0;
-  return { ...l, person_name: p.name, repaid, outstanding: l.amount - repaid, overdue: l.due_date && l.due_date < day && l.amount > repaid ? 1 : 0 };
+  const i = idx(), repaid = i.repaid.get(l.id) ?? 0, pays = (i.payments.get(l.id) ?? []).filter((x) => x.kind !== 'interest');
+  const events = [{ date: l.date, delta: l.amount }, ...pays.map((x) => ({ date: x.date, delta: -x.amount }))];
+  const interest_due = l.interest ? Math.max(0, accrue(events, l.interest, day) - (i.interestPaid.get(l.id) ?? 0)) : 0;
+  // Days open: until today while money is still due, else until the last repayment.
+  const end = repaid < l.amount ? day : pays.reduce((d, x) => (x.date > d ? x.date : d), l.date);
+  return { ...l, person_name: p.name, repaid, outstanding: l.amount - repaid, overdue: l.due_date && l.due_date < day && l.amount > repaid ? 1 : 0, interest_due, days: Math.max(0, daysBetween(l.date, end)) };
 }
 
 export function listLoans(f: { personId?: string; direction?: 'out' | 'in' } = {}): LoanSummary[] {
@@ -338,19 +409,23 @@ export const loanPayments = (loanId: string) =>
   [...(idx().payments.get(loanId) ?? [])].sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at));
 export const loanOfPayment = (paymentId: string) => get<LoanPayment>('loan_payments', paymentId)?.loan_id ?? '';
 
-export function saveLoan(l: { id?: string; personId: string; type: LoanType; direction?: 'out' | 'in'; label?: string | null; amount: number; date: string; dueDate?: string | null; description?: string | null; notes?: string | null; paymentMethod?: string | null }, opts: { isNew: boolean }): string {
+export function saveLoan(l: { id?: string; personId: string; type: LoanType; direction?: 'out' | 'in'; label?: string | null; amount: number; date: string; dueDate?: string | null; description?: string | null; notes?: string | null; paymentMethod?: string | null; interest?: Interest | null; fx?: Fx | null }, opts: { isNew: boolean }): string {
   if (!Number.isInteger(l.amount) || l.amount <= 0) throw new UserError('Amount must be greater than zero');
   if (!isYmd(l.date)) throw new UserError('Invalid date');
   if (l.dueDate && (!isYmd(l.dueDate) || l.dueDate < l.date)) throw new UserError('Due date must be on or after the start date');
   if (!getPerson(l.personId)) throw new UserError('Select a person');
   if (getPerson(l.personId)!.is_self) throw new UserError('Choose someone other than yourself');
+  const ie = l.interest && interestError(l.interest);
+  if (ie) throw new UserError(ie);
+  fxCheck(l.fx);
   const direction = l.direction ?? DIRECTION[l.type];
   const ts = nowIso();
   const id = l.id ?? newId();
   return tx(() => {
     const ex = getLoan(id);
     if (ex && opts.isNew) return id;
-    const fields = { person_id: l.personId, direction, type: l.type, label: nn(l.label), amount: l.amount, date: l.date, due_date: nn(l.dueDate), description: nn(l.description), notes: nn(l.notes), payment_method: nn(l.paymentMethod), updated_at: ts };
+    const fields = { person_id: l.personId, direction, type: l.type, label: nn(l.label), amount: l.amount, date: l.date, due_date: nn(l.dueDate), description: nn(l.description), notes: nn(l.notes), payment_method: nn(l.paymentMethod), updated_at: ts,
+      interest: l.interest === undefined ? ex?.interest ?? null : l.interest, fx: l.fx === undefined ? ex?.fx ?? null : l.fx };
     if (ex) {
       if (l.amount < ex.repaid) throw new UserError('Amount cannot be less than what has already been repaid');
       audit('loan', id, 'update', ex);
@@ -373,7 +448,7 @@ export function deleteLoan(id: string) {
   });
 }
 
-export function addLoanPayment(p: { id?: string; loanId: string; kind?: LoanPayment['kind']; amount: number; date: string; note?: string | null; paymentMethod?: string | null }): string {
+export function addLoanPayment(p: { id?: string; loanId: string; kind?: LoanPayment['kind']; amount: number; date: string; note?: string | null; paymentMethod?: string | null; fx?: Fx | null }): string {
   if (!Number.isInteger(p.amount) || p.amount <= 0) throw new UserError('Amount must be greater than zero');
   if (!isYmd(p.date)) throw new UserError('Invalid date');
   const id = p.id ?? newId();
@@ -381,8 +456,14 @@ export function addLoanPayment(p: { id?: string; loanId: string; kind?: LoanPaym
     if (get('loan_payments', id)) return id; // duplicate submit
     const l = getLoan(p.loanId);
     if (!l) throw new UserError('Record not found');
-    if (p.amount > l.outstanding) throw new UserError('Repayment is more than the outstanding amount');
-    put('loan_payments', { id, loan_id: p.loanId, kind: p.kind ?? 'repayment', amount: p.amount, date: p.date, note: nn(p.note), payment_method: nn(p.paymentMethod), created_at: nowIso() });
+    // A repayment pays the interest due first, then the amount itself.
+    const kind = p.kind ?? 'repayment', toInterest = kind === 'repayment' ? Math.min(p.amount, l.interest_due) : kind === 'interest' ? p.amount : 0;
+    if (kind === 'interest' && p.amount > l.interest_due) throw new UserError('That is more than the interest due');
+    if (p.amount - toInterest > l.outstanding) throw new UserError(l.interest_due ? 'That is more than the amount plus interest due' : 'Repayment is more than the outstanding amount');
+    fxCheck(p.fx);
+    const row = { loan_id: p.loanId, date: p.date, note: nn(p.note), payment_method: nn(p.paymentMethod), created_at: nowIso(), fx: p.fx ?? null };
+    if (toInterest) put('loan_payments', { ...row, id: toInterest === p.amount ? id : id + 'i', kind: 'interest', amount: toInterest });
+    if (p.amount > toInterest) put('loan_payments', { ...row, id, kind, amount: p.amount - toInterest });
     return id;
   });
 }
@@ -435,13 +516,17 @@ export function listPeopleWithBalances(q = '', limit = -1) {
 }
 
 /* ---------------- dashboard ---------------- */
-export function dashboard() {
+/** Groups can use different currencies: totals are shown in your default currency at today's saved rate. */
+export function dashboard(home = getSetting('currency') ?? 'INR') {
   const self = getSelf();
   const groups = listGroups(false);
-  const groupReceivable = sum(groups.filter((g) => g.my_balance > 0).map((g) => g.my_balance));
-  const groupPayable = 0 - sum(groups.filter((g) => g.my_balance < 0).map((g) => g.my_balance)); // 0 - x: never -0
+  // ponytail: no saved rate yet (first launch offline) → the amount is added as-is; corrected after the first rate download.
+  const inHome = (v: number, cur: string) => (cur === home ? v : toCurrency(v, cur, home) ?? v);
+  const groupReceivable = sum(groups.filter((g) => g.my_balance > 0).map((g) => inHome(g.my_balance, g.currency)));
+  const groupPayable = 0 - sum(groups.filter((g) => g.my_balance < 0).map((g) => inHome(g.my_balance, g.currency))); // 0 - x: never -0
   const personal = personalTotals();
-  const totalExpenses = sum(all<Txn>('transactions').filter((t) => t.status === 'active').map(spentOf));
+  const cur = new Map(all<Group>('groups').map((g) => [g.id, g.currency]));
+  const totalExpenses = sum(all<Txn>('transactions').filter((t) => t.status === 'active').map((t) => inHome(spentOf(t), cur.get(t.group_id) ?? home)));
   const people = count('people') - (self ? 1 : 0);
   return {
     self, groups, personal, totalExpenses, people,
@@ -464,7 +549,7 @@ export type HistoryRow = {
   src: 'txn' | 'loan' | 'payment'; id: string; type: string; description: string; amount: number; date: string;
   status: 'settled' | 'pending' | 'cancelled' | 'overdue'; ctx: string; group_id: string | null; person_id: string | null;
   color: string | null; my_net: number; direction: string | null; currency: string | null;
-  category: string | null; method: string | null;
+  category: string | null; method: string | null; orig?: string | null; // orig: amount as entered in another currency
 };
 export type HistoryFilter = {
   groupId?: string; personId?: string; from?: string; to?: string; min?: number; max?: number;
@@ -487,7 +572,7 @@ function historyRows() {
       status: t.status === 'cancelled' ? 'cancelled' : t.kind === 'settlement' ? 'settled' : pending ? 'pending' : 'settled',
       ctx: g.name, group_id: t.group_id, person_id: null, color: g.color,
       my_net: sum(t.shr.filter((s) => s.personId === self).map((s) => signed(t.kind, s))), direction: null, currency: g.currency,
-      category: t.kind === 'settlement' ? null : t.category, method: t.payment_method,
+      category: t.kind === 'settlement' ? null : t.category, method: t.payment_method, orig: t.fx ? formatMoney(t.fx.amount + (t.fx.fee ?? 0), t.fx.currency) : null,
     });
   }
   const loans = new Map<string, Loan>();
@@ -500,7 +585,7 @@ function historyRows() {
       src: 'loan', id: l.id, type: l.type, description: l.description ?? (out ? 'Given to ' : 'Received from ') + p.name, amount: l.amount, date: l.date, created_at: l.created_at,
       status: l.amount <= (i.repaid.get(l.id) ?? 0) ? 'settled' : l.due_date && l.due_date < day ? 'overdue' : 'pending',
       ctx: p.name, group_id: null, person_id: l.person_id, color: null, my_net: out ? l.amount : -l.amount, direction: l.direction, currency: null,
-      category: null, method: l.payment_method,
+      category: null, method: l.payment_method, orig: l.fx ? formatMoney(l.fx.amount, l.fx.currency) : null,
     });
   }
   for (const lp of all<LoanPayment>('loan_payments')) {
@@ -508,7 +593,7 @@ function historyRows() {
     if (!l || !p) continue;
     const out = l.direction === 'out';
     rows.push({
-      src: 'payment', id: lp.id, type: lp.kind, description: (out ? 'Repayment from ' : 'Repayment to ') + p.name, amount: lp.amount, date: lp.date, created_at: lp.created_at,
+      src: 'payment', id: lp.id, type: lp.kind, description: (lp.kind === 'interest' ? (out ? 'Interest from ' : 'Interest to ') : out ? 'Repayment from ' : 'Repayment to ') + p.name, amount: lp.amount, date: lp.date, created_at: lp.created_at,
       status: 'settled', ctx: p.name, group_id: null, person_id: l.person_id, color: null, my_net: out ? -lp.amount : lp.amount, direction: l.direction, currency: null,
       category: null, method: lp.payment_method,
     });
@@ -562,3 +647,77 @@ export function verifyBalances() {
 export const recentAudit = (limit = 100) =>
   all<{ id: number; entity: string; entity_id: string; action: string; at: string }>('audit_log').sort((a, b) => b.id - a.id).slice(0, limit)
     .map(({ id, entity, entity_id, action, at }) => ({ id, entity, entity_id, action, at }));
+
+/* ---------------- payment reminders ---------------- */
+// Expected-payment dates for group members are kept on this device (settings), like a note to yourself.
+// Personal records use their own due date.
+const dueKey = (groupId: string, personId: string) => `due:${groupId}:${personId}`;
+export const getGroupDue = (groupId: string, personId: string) => getSetting(dueKey(groupId, personId)) || null;
+export const setGroupDue = (groupId: string, personId: string, ymd: string | null) => setSetting(dueKey(groupId, personId), ymd ?? '');
+export function setLoanDue(loanId: string, ymd: string | null) {
+  const l = get<Loan>('loans', loanId);
+  if (ymd && l && ymd < l.date) throw new UserError('The date must be on or after the day the money was given');
+  if (l) put('loans', { ...l, due_date: ymd, updated_at: nowIso() });
+}
+
+export type Due = { key: string; personId: string; name: string; phone: string | null; amount: number; interest: number; currency: string | null; date: string; loanId?: string; groupId?: string; groupName?: string };
+
+/** Money you expected by today that has not come in yet (oldest first). Snoozed items come back the next day. */
+export function dueReminders(day = today()): Due[] {
+  const out: Due[] = [];
+  const snoozed = (k: string) => (getSetting('snooze:' + k) ?? '') >= day;
+  for (const l of listLoans({ direction: 'out' })) {
+    const k = 'loan:' + l.id, p = getPerson(l.person_id);
+    if (p && l.due_date && l.due_date <= day && l.outstanding > 0 && !snoozed(k))
+      out.push({ key: k, personId: l.person_id, name: p.name, phone: p.phone, amount: l.outstanding, interest: l.interest_due, currency: null, date: l.due_date, loanId: l.id });
+  }
+  for (const r of all<{ key: string; value: string }>('settings')) {
+    if (!r.key.startsWith('due:') || !r.value || r.value > day) continue;
+    const [, gid, pid] = r.key.split(':'), g = getGroup(gid), p = getPerson(pid), owes = -(groupBalances(gid)[pid] ?? 0);
+    if (g && p && !g.archived && owes > 0 && !snoozed(r.key))
+      out.push({ key: r.key, personId: pid, name: p.name, phone: p.phone, amount: owes, interest: groupInterest(gid, day)[pid] ?? 0, currency: g.currency, date: r.value, groupId: gid, groupName: g.name });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+/** Ask again tomorrow. */
+export const snoozeDue = (key: string, day = today()) => setSetting('snooze:' + key, day);
+
+/* ---------------- My Spends (your own spending; never touches groups or the personal ledger) ---------------- */
+export const getSpend = (id: string) => get<Spend>('spends', id);
+export function saveSpend(x: { id?: string; date: string; amount: number; currency: string; category?: string | null; method?: string | null; note?: string | null; fx?: Fx | null }): string {
+  if (!Number.isInteger(x.amount) || x.amount <= 0) throw new UserError('Amount must be greater than zero');
+  if (!isYmd(x.date)) throw new UserError('Invalid date');
+  if (!/^[A-Z]{3}$/.test(x.currency)) throw new UserError('Choose a currency');
+  fxCheck(x.fx);
+  const note = nn(x.note);
+  if (note && note.length > 200) throw new UserError('Note is too long');
+  const ts = nowIso(), id = x.id ?? newId(), ex = getSpend(id);
+  put('spends', { id, date: x.date, amount: x.amount, currency: x.currency, category: cleanCategory(x.category), method: nn(x.method), note, fx: x.fx ?? null, created_at: ex?.created_at ?? ts, updated_at: ts });
+  return id;
+}
+export const deleteSpend = (id: string) => del('spends', id);
+/** Spends between two dates (inclusive), newest first. */
+export const listSpends = (from: string, to: string) =>
+  all<Spend>('spends').filter((x) => x.date >= from && x.date <= to).sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at));
+/** A spend in `home` currency (today's saved rate when it was recorded in another one). */
+export const spendIn = (x: Spend, home: string) => (x.currency === home ? x.amount : toCurrency(x.amount, x.currency, home) ?? x.amount);
+
+/* ---------------- currency exchange notes (reference only: never in balances or totals) ---------------- */
+export const getExchange = (id: string) => get<Exchange>('exchanges', id);
+export const listExchanges = (groupId: string) =>
+  all<Exchange>('exchanges').filter((x) => x.group_id === groupId).sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at));
+export function saveExchange(x: { id?: string; groupId: string; date: string; fromCur: string; fromAmt: number; toCur: string; toAmt: number; personId?: string | null; location?: string | null; note?: string | null }): string {
+  if (!getGroup(x.groupId)) throw new UserError('Group not found');
+  if (!Number.isInteger(x.fromAmt) || x.fromAmt <= 0 || !Number.isInteger(x.toAmt) || x.toAmt <= 0) throw new UserError('Enter both amounts');
+  if (!/^[A-Z]{3}$/.test(x.fromCur) || !/^[A-Z]{3}$/.test(x.toCur)) throw new UserError('Choose both currencies');
+  if (x.fromCur === x.toCur) throw new UserError('Choose two different currencies');
+  if (!isYmd(x.date)) throw new UserError('Invalid date');
+  const location = nn(x.location), note = nn(x.note);
+  if ((location?.length ?? 0) > 80 || (note?.length ?? 0) > 200) throw new UserError('Location or note is too long');
+  const ts = nowIso(), id = x.id ?? newId(), ex = getExchange(id);
+  put('exchanges', { id, group_id: x.groupId, date: x.date, from_cur: x.fromCur, from_amt: x.fromAmt, to_cur: x.toCur, to_amt: x.toAmt, person_id: x.personId ?? null, location, note, created_at: ex?.created_at ?? ts, updated_at: ts });
+  return id;
+}
+export const deleteExchange = (id: string) => del('exchanges', id);
+/** What you got per unit given: ₹50,000 → $600 = 0.012 USD per INR (and 83.33 INR per USD). */
+export const exchangeRate = (x: Pick<Exchange, 'from_amt' | 'to_amt'>) => x.to_amt / x.from_amt;
