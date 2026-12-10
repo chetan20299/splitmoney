@@ -52,6 +52,8 @@ export default function SpendsScreen() {
     : view === 'week' ? (offset === 0 ? 'This week' : offset === -1 ? 'Last week' : `${fmtDate(range.from)} – ${fmtDate(range.to)}`)
       : offset === 0 ? 'This month' : monthLabel(range.from.slice(0, 7));
   const period = { day: 'day', week: 'week', month: 'month' }[view];
+  /** Tap a day on the chart: show that day (same as stepping to it in Daily). */
+  const openDay = (d: string) => { setView('day'); setOffset(-daysBetween(d, today())); setCat(null); setShown(40); };
   const byDay = useMemo(() => {
     const g = new Map<string, R.Spend[]>();
     for (const x of list.slice(0, shown)) (g.get(x.date) ?? g.set(x.date, []).get(x.date)!).push(x);
@@ -88,7 +90,7 @@ export default function SpendsScreen() {
         <>
           {view !== 'day' && (
             <Section title={view === 'week' ? 'Day by day' : 'Each day this month'}>
-              <Card><TimeBars data={bars} fmt={m} labelEvery={view === 'month' ? 5 : 1} /></Card>
+              <Card><TimeBars key={range.from} data={bars} fmt={m} scroll={view === 'month'} today={today()} onOpen={openDay} /></Card>
             </Section>
           )}
           <Section title="By category" action={cat ? 'Show all' : undefined} onAction={() => setCat(null)}>

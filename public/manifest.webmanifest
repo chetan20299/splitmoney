@@ -18,6 +18,6 @@
   ],
   "shortcuts": [
     { "name": "Add expense", "url": "/expense", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Transactions", "url": "/transactions", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+    { "name": "My Spends", "url": "/spends", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

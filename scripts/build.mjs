@@ -35,9 +35,11 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  // Pages: network first (picks up new deploys), app shell from cache when offline.
+  // Pages: the app shell straight from the cache, so opening the app (home screen or browser) never shows a blank
+  // screen while it waits on the network. New deploys still arrive: the browser re-checks sw.js on every launch, the new
+  // worker precaches the new shell, and the app reloads quietly when next in the background (see _layout.tsx).
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).catch(() => caches.match('/', { cacheName: CACHE })));
+    e.respondWith(caches.match('/', { cacheName: CACHE }).then((hit) => hit || fetch(req)).catch(() => fetch(req)));
     return;
   }
   // pdf.js engine: cache on first use (kept across app updates until pdf.js itself changes).

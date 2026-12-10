@@ -1,35 +1,68 @@
 // Small, dependency-free charts for My Spends. One series each, one hue (magnitude), labels in text colours,
 // rounded data-ends on the far side from the baseline, tap a bar to read its exact value.
-import React, { useState } from 'react';
-import { View, Text, Pressable } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, Pressable, ScrollView, type ScrollViewInstance } from 'react-native';
 import { useTheme, type, space } from './theme';
 
-/** Vertical bars over time (days of a week or month). Tap a bar: its label and value show above the chart. */
-export function TimeBars({ data, fmt, height = 120, labelEvery = 1 }: { data: { key: string; label: string; full: string; v: number }[]; fmt: (v: number) => string; height?: number; labelEvery?: number }) {
+/**
+ * Vertical bars over time (days of a week or month). Hover a bar (or scroll a long month) to read its day and amount
+ * above the chart; tap it to open that day. A week fits the width; a month scrolls sideways with every date labelled.
+ */
+export function TimeBars({ data, fmt, height = 120, scroll, onOpen, today }: {
+  data: { key: string; label: string; full: string; v: number }[]; fmt: (v: number) => string; height?: number;
+  scroll?: boolean; onOpen?: (key: string) => void; today?: string;
+}) {
   const c = useTheme();
   const [sel, setSel] = useState<number | null>(null);
+  const [width, setWidth] = useState(0);
+  const sv = useRef<ScrollViewInstance>(null);
+  const auto = useRef(false); // our own scrollTo: don't treat it as the user browsing
   const max = Math.max(1, ...data.map((d) => d.v));
   const peak = data.reduce((b, d, i) => (d.v > data[b].v ? i : b), 0);
   const shown = sel ?? (data[peak]?.v ? peak : null);
-  const many = data.length > 10;
+  const COL = 34, GAP = 4; // month: one fixed column per date
+  const at = (i: number) => i * (COL + GAP);
+  // A month opens scrolled to today (this month) or to its highest day.
+  useEffect(() => {
+    if (!scroll || !width) return;
+    const t = today ? data.findIndex((d) => d.key === today) : -1, i = t >= 0 ? t : peak;
+    auto.current = true;
+    sv.current?.scrollTo({ x: at(i), animated: false }); // side padding = half the width: bar i sits in the middle
+  }, [scroll, width]); // eslint-disable-line react-hooks/exhaustive-deps -- once per mount; each period remounts (key)
+  const onScroll = (x: number) => {
+    if (auto.current) { auto.current = false; return; }
+    setSel(Math.max(0, Math.min(data.length - 1, Math.round(x / (COL + GAP))))); // the bar in the middle
+  };
+
+  const bar = (d: (typeof data)[number], i: number) => {
+    const on = shown === i, isToday = d.key === today;
+    return (
+      <Pressable key={d.key} onPress={() => (onOpen ? onOpen(d.key) : setSel(sel === i ? null : i))} onPressIn={() => setSel(i)} onHoverIn={() => setSel(i)}
+        accessibilityRole="button" accessibilityLabel={`${d.full}: ${fmt(d.v)}`} accessibilityHint={onOpen ? 'Opens this day' : undefined}
+        style={({ pressed }) => ({ width: scroll ? COL : undefined, flex: scroll ? undefined : 1, alignItems: 'stretch', gap: 6, opacity: pressed ? 0.7 : 1,
+          borderRadius: 8, backgroundColor: on ? (c.dark ? 'rgba(59,130,246,0.12)' : 'rgba(37,99,235,0.06)') : 'transparent', paddingHorizontal: scroll ? 4 : 2, paddingTop: 4 })}>
+        <View style={{ height, justifyContent: 'flex-end' }}>
+          <View style={{ height: d.v ? Math.max(3, (d.v / max) * (height - 4)) : 0, backgroundColor: on ? c.primary : c.dark ? '#1E40AF' : '#93C5FD', borderTopLeftRadius: 4, borderTopRightRadius: 4 }} />
+        </View>
+        <Text style={{ textAlign: 'center', fontSize: 11, paddingBottom: 4, color: on ? c.text : isToday ? c.primary : c.sub, fontWeight: on || isToday ? '800' : '500' }} numberOfLines={1}>{d.label}</Text>
+      </Pressable>
+    );
+  };
   return (
-    <View style={{ gap: space.sm }}>
+    <View style={{ gap: space.sm }} onLayout={(e) => setWidth(Math.round(e.nativeEvent.layout.width))}>
       <Text style={[type.caption, { color: c.sub }]} numberOfLines={1} accessibilityLiveRegion="polite">
         {shown == null ? 'Nothing spent in this period' : `${sel == null ? 'Highest · ' : ''}${data[shown].full}: `}
         {shown != null && <Text style={{ color: c.text, fontWeight: '800' }}>{fmt(data[shown].v)}</Text>}
       </Text>
-      <View style={{ height, flexDirection: 'row', alignItems: 'flex-end', gap: many ? 2 : 6, borderBottomWidth: 1, borderColor: c.border }}>
-        {data.map((d, i) => (
-          <Pressable key={d.key} onPress={() => setSel(sel === i ? null : i)} accessibilityRole="button" accessibilityLabel={`${d.full}: ${fmt(d.v)}`}
-            style={{ flex: 1, height: '100%', justifyContent: 'flex-end' }} hitSlop={{ top: 8, bottom: 8 }}>
-            <View style={{ height: d.v ? Math.max(3, (d.v / max) * (height - 4)) : 0, backgroundColor: shown === i ? c.primary : c.dark ? '#1E40AF' : '#93C5FD',
-              borderTopLeftRadius: many ? 2 : 4, borderTopRightRadius: many ? 2 : 4 }} />
-          </Pressable>
-        ))}
-      </View>
-      <View style={{ flexDirection: 'row', gap: many ? 2 : 6 }}>
-        {data.map((d, i) => <Text key={d.key} style={{ flex: 1, textAlign: 'center', fontSize: 10, color: shown === i ? c.text : c.faint, fontWeight: shown === i ? '800' : '500' }} numberOfLines={1}>{i % labelEvery === 0 || shown === i ? d.label : ''}</Text>)}
-      </View>
+      {scroll ? (
+        <ScrollView ref={sv} horizontal showsHorizontalScrollIndicator={false} onScroll={(e) => onScroll(e.nativeEvent.contentOffset.x)} scrollEventThrottle={32}
+          contentContainerStyle={{ gap: GAP, paddingHorizontal: Math.max(0, width / 2 - COL / 2) }} style={{ borderBottomWidth: 1, borderColor: c.border }}>
+          {data.map(bar)}
+        </ScrollView>
+      ) : (
+        <View style={{ flexDirection: 'row', gap: 4, borderBottomWidth: 1, borderColor: c.border }}>{data.map(bar)}</View>
+      )}
+      {!!onOpen && <Text style={[type.caption, { color: c.faint, textAlign: 'center', fontSize: 12 }]}>{scroll ? 'Scroll or hover to read each day · tap a day to open it' : 'Tap a day to open it'}</Text>}
     </View>
   );
 }
