@@ -253,7 +253,8 @@ export function groupReportBlocks(groupId: string, filter?: GroupReportFilter, f
 /** Days: open records count to today (the PDF date), settled ones to their last repayment. Interest column only when used. */
 function loanRows(ls: R.LoanSummary[], cur: string) {
   const m = (v: number) => formatMoney(v, cur), hasI = ls.some((l) => l.interest);
-  return ls.map((l) => [fmtDate(l.date), l.person_name, l.label || l.type, m(l.amount), { v: m(l.repaid), cls: 'b' }, { v: l.outstanding ? sgn(l.direction === 'out' ? l.outstanding : -l.outstanding, cur) : m(0), cls: l.outstanding ? (l.direction === 'out' ? 'g' : 'red') : 'b' },
+  return ls.map((l) => [fmtDate(l.date), l.person_name, l.label || l.type, m(l.amount), { v: m(l.repaid - l.written_off), cls: 'b' },
+    l.written_off && !l.outstanding ? { v: `${m(0)}\n(${m(l.written_off)} non-returnable)`, cls: 'muted' } : { v: l.outstanding ? sgn(l.direction === 'out' ? l.outstanding : -l.outstanding, cur) : m(0), cls: l.outstanding ? (l.direction === 'out' ? 'g' : 'red') : 'b' },
     ...(hasI ? [l.interest_due ? { v: m(l.interest_due), cls: 'o' } : '—'] : []), { v: String(l.days), cls: l.outstanding ? 'o' : '' }, l.due_date ? fmtDate(l.due_date) : '—', l.payment_method || '—']);
 }
 const loanCols = (ls: R.LoanSummary[]) => [{ h: 'Date', w: '11%' }, { h: 'Person', w: '15%' }, { h: 'Type', w: '9%' }, { h: 'Amount', right: true }, { h: 'Repaid', right: true }, { h: 'Outstanding', right: true },

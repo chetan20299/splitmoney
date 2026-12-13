@@ -42,13 +42,22 @@ export default function LoanEdit() {
   // From a reminder ("not received yet"): interest switched on, starting from the expected date.
   const [interest, setInterest] = useState<Interest | null>(ex?.interest ?? (p.interestFrom ? { rate: 0, period: 'month', from: p.interestFrom } : null));
 
+  // A thing kept as security for this money (a deposit or pledge). Gave money: their thing is with you; borrowed: yours is with them.
+  const linked = ex ? R.thingsOfLoan(ex.id)[0] : undefined;
+  const [security, setSecurity] = useState(linked?.name ?? '');
   const pickType = (t: R.LoanType) => { setType(t); if (t !== 'custom') setDirection(TYPES.find((x) => x.v === t)!.d); };
   const addPerson = () => { const pid = act(() => R.savePerson({ name: newName })); if (pid) { setPeople(R.listPeople().filter((x) => !x.is_self)); setPersonId(pid); setNewName(''); } };
   const save = () => {
     if (!personId || !amount) return;
     const ok = act(() => R.saveLoan({ id, personId, type, direction, label: type === 'custom' ? label : null, amount, date, dueDate: due, description, notes, paymentMethod: method, interest, fx: money.fx() }, { isNew: !ex }),
       ex ? 'Record updated' : direction === 'out' ? 'Money given recorded' : 'Money received recorded');
-    if (ok) { if (ex) goBack(); else router.replace(`/loan/${id}`); }
+    if (!ok) return;
+    const thing = security.trim();
+    // Keep the security thing in step with the money record (same person, dates); clearing the field removes it.
+    if (thing) act(() => R.saveThing({ id: linked?.id, personId, direction: direction === 'out' ? 'in' : 'out', name: thing, qty: linked?.qty, date, dueDate: due && due >= date ? due : null,
+      returnedOn: linked?.returned_on && linked.returned_on >= date ? linked.returned_on : null, value: linked?.value, note: linked?.note, loanId: id }));
+    else if (linked) act(() => R.deleteThing(linked.id));
+    if (ex) goBack(); else router.replace(`/loan/${id}`);
   };
 
   return (
@@ -91,6 +100,11 @@ export default function LoanEdit() {
       </Row>
       <MethodChips value={method} onChange={setMethod} label={direction === 'out' ? 'Given via' : 'Received via'} />
       <Field label="Notes" value={notes ?? ''} onChangeText={setNotes} multiline maxLength={2000} />
+      <Card>
+        <Field label="Kept as security (optional)" placeholder={direction === 'out' ? 'e.g. Their watch, documents, bike key' : 'e.g. My gold chain, laptop'}
+          value={security} onChangeText={setSecurity} maxLength={60} />
+        <T v="caption" color={c.sub} style={{ marginTop: 6 }}>{direction === 'out' ? 'A thing of theirs you keep until this money is repaid.' : 'A thing of yours they keep until you repay.'} It shows in Personal → Things, and you are reminded to hand it back when the money is settled.</T>
+      </Card>
       <Card><InterestFields value={interest} onChange={setInterest} defaultFrom={due ?? date} /></Card>
     </Screen>
   );

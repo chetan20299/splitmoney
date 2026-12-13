@@ -29,7 +29,7 @@ function Step({ n, title, children, right }: { n: number; title: string; childre
 
 export default function ExpenseScreen() {
   const c = useTheme();
-  const p = useLocalSearchParams<{ id?: string; groupId?: string; kind?: string }>();
+  const p = useLocalSearchParams<{ id?: string; groupId?: string; kind?: string; pick?: string }>();
   const editing = p.id ? R.getTxn(p.id) : undefined;
   const editShares = useMemo(() => (p.id ? R.getShares(p.id) : []), [p.id]);
   const groups = useMemo(() => R.listGroups(false), []);
@@ -74,7 +74,9 @@ export default function ExpenseScreen() {
   const [outside, setOutside] = useState(false);
   const [people, setPeople] = useState(0);
   const [lendRest, setLendRest] = useState(false);
-  const [round, setRound] = useState(useSettings.getState().roundUp); // round figures (Settings default, per expense switch)
+  const roundDefault = useSettings((s) => s.roundUp);
+  const round = group?.round ?? roundDefault; // round figures: the group's setting (Edit group), else the app default
+  const fixedGroup = !!p.groupId && !p.pick && !editing; // opened from inside a group: the expense goes there, no switching
 
   // Switching group: default participants = everyone in that group.
   const switchGroup = (gid: string) => {
@@ -169,7 +171,25 @@ export default function ExpenseScreen() {
           <Button title={editing ? 'Save changes' : 'Save expense'} onPress={save} disabled={!!calc.error} loading={saving} />
         </View>
       }>
-      {!editing && (
+      {/* One place for everything you add to a group: an expense, money refunded to the group, or a currency exchange note. */}
+      {!editing && groupId && (
+        <Segmented value={kind as string} onChange={(v) => {
+          const keep = fixedGroup ? {} : { pick: '1' };
+          if (v === 'exchange') router.replace({ pathname: '/exchange', params: { groupId, ...(fixedGroup ? { fixed: '1' } : {}) } });
+          else if (v !== kind) router.replace({ pathname: '/expense', params: { groupId, kind: v, ...keep } });
+        }} options={[{ value: 'expense', label: 'Expense' }, { value: 'refund', label: 'Refund' }, { value: 'exchange', label: 'Exchange' }]} />
+      )}
+      {!editing && groupId && kind === 'refund' && <T v="caption" color={c.sub}>Money that came back to the group (a returned item, a cancelled booking). It lowers what everyone spent.</T>}
+      {fixedGroup && group && (
+        <Row gap={space.md} style={{ paddingHorizontal: 2 }}>
+          <View style={{ width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: group.color + (c.dark ? '33' : '1F') }}><GroupIcon name={group.icon} color={group.color} size={20} /></View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <T v="caption" color={c.sub}>Adding to</T>
+            <Text style={[type.bodyStrong, { color: c.text }]} numberOfLines={1}>{group.name} · {group.currency}</Text>
+          </View>
+        </Row>
+      )}
+      {!editing && !fixedGroup && (
         <Step n={1} title="Group">
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
             {groups.map((g) => <Chip key={g.id} label={g.name} selected={groupId === g.id} color={g.color} icon={<GroupIcon name={g.icon} color={groupId === g.id ? '#fff' : g.color} size={14} />} onPress={() => switchGroup(g.id)} />)}
@@ -177,7 +197,7 @@ export default function ExpenseScreen() {
         </Step>
       )}
 
-      <Step n={editing ? 1 : 2} title="Amount & details">
+      <Step n={editing || fixedGroup ? 1 : 2} title="Amount & details">
         <Card>
           <CurrencyAmount m={money} autoFocus={!editing} label={outside ? 'Total bill (everyone)' : 'Amount'} groupId={groupId ?? undefined} />
           {/* Always offered, off by default: most bills are only the group's. */}
@@ -204,10 +224,10 @@ export default function ExpenseScreen() {
             </View>
           )}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: space.md }}>
-            <View style={{ flex: 1 }}>
-              <Toggle label="Round figures" value={round} onChange={setRound}
-                sub={!round ? 'Off: exact amounts with paise' : mode === 'exact' ? 'Not used when you type each amount' : multiPay ? 'Not used with multiple payers'
-                  : exactAmt && amt !== exactAmt ? `${formatMoney(exactAmt, currency)} → ${formatMoney(amt!, currency)} · shares in whole numbers` : 'Shares in whole numbers; the payer covers the paise'} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <T v="bodyStrong">Round figures · {round ? 'on' : 'off'} for this group</T>
+              <T v="caption" color={c.sub}>{!round ? 'Exact amounts with paise. Change it in Edit group.' : mode === 'exact' ? 'Not used when you type each amount' : multiPay ? 'Not used with multiple payers'
+                : exactAmt && amt !== exactAmt ? `${formatMoney(exactAmt, currency)} → ${formatMoney(amt!, currency)} · shares in whole numbers` : 'Shares in whole numbers; the payer covers the paise. Change it in Edit group.'}</T>
             </View>
             <InfoButton topic="round" />
           </View>
@@ -241,7 +261,7 @@ export default function ExpenseScreen() {
         </Card>
       </Step>
 
-      <Step n={editing ? 2 : 3} title={kind === 'refund' ? 'Refund received by' : 'Paid by'} right={members.length > 1 ? <Pressable onPress={() => setMultiPay(!multiPay)} hitSlop={8}><Text style={[type.caption, { color: c.primary, fontWeight: '700' }]}>{multiPay ? 'Single payer' : 'Multiple payers'}</Text></Pressable> : undefined}>
+      <Step n={editing || fixedGroup ? 2 : 3} title={kind === 'refund' ? 'Refund received by' : 'Paid by'} right={members.length > 1 ? <Pressable onPress={() => setMultiPay(!multiPay)} hitSlop={8}><Text style={[type.caption, { color: c.primary, fontWeight: '700' }]}>{multiPay ? 'Single payer' : 'Multiple payers'}</Text></Pressable> : undefined}>
         <Card>
           {!multiPay ? (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
@@ -266,7 +286,7 @@ export default function ExpenseScreen() {
         </Card>
       </Step>
 
-      <Step n={editing ? 3 : 4} title={`Shared between · ${parts.length}`} right={<Pressable hitSlop={8} onPress={() => setParts(parts.length === members.length ? [] : members.map((m) => m.id))}><Text style={[type.caption, { color: c.primary, fontWeight: '700' }]}>{parts.length === members.length ? 'Clear' : 'Everyone'}</Text></Pressable>}>
+      <Step n={editing || fixedGroup ? 3 : 4} title={`Shared between · ${parts.length}`} right={<Pressable hitSlop={8} onPress={() => setParts(parts.length === members.length ? [] : members.map((m) => m.id))}><Text style={[type.caption, { color: c.primary, fontWeight: '700' }]}>{parts.length === members.length ? 'Clear' : 'Everyone'}</Text></Pressable>}>
         <Card>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
             {members.map((m) => {
@@ -286,12 +306,12 @@ export default function ExpenseScreen() {
         </Card>
       </Step>
 
-      <Step n={editing ? 4 : 5} title="How to split">
+      <Step n={editing || fixedGroup ? 4 : 5} title="How to split">
         <Segmented value={mode} onChange={(m) => { setMode(m); setInputs({}); }} options={[{ value: 'equal', label: 'Equally' }, { value: 'exact', label: 'Amounts' }, { value: 'percent', label: '%' }, { value: 'shares', label: 'Shares' }]} />
         <T v="caption" color={c.sub}>{MODE_HINT[mode]}</T>
       </Step>
 
-      <Step n={editing ? 5 : 6} title="Preview">
+      <Step n={editing || fixedGroup ? 5 : 6} title="Preview">
         <Card padded={false} style={{ paddingHorizontal: space.lg, paddingVertical: space.xs }}>
           {parts.length === 0 ? <T v="body" color={c.sub} style={{ paddingVertical: space.lg }}>Select at least one person above.</T> : parts.map((id) => {
             const share = calc.allocs?.find((a) => a.personId === id)?.amount;

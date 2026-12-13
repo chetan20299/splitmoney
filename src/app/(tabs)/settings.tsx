@@ -52,7 +52,7 @@ export default function SettingsScreen() {
       <Section title="Splitting">
         <ListCard>
           <Row style={{ paddingVertical: 6 }}>
-            <View style={{ flex: 1 }}><Toggle label="Round figures" sub={s.roundUp ? 'On: ₹50.10 → ₹51, shares in whole rupees' : 'Off: exact amounts with paise'} value={s.roundUp} onChange={(v) => s.set('roundUp', v)} /></View>
+            <View style={{ flex: 1 }}><Toggle label="Round figures for new groups" sub={`${s.roundUp ? 'On: ₹50.10 → ₹51' : 'Off: exact amounts'}. Each group can change it in Edit group.`} value={s.roundUp} onChange={(v) => s.set('roundUp', v)} /></View>
             <InfoButton topic="round" />
           </Row>
         </ListCard>

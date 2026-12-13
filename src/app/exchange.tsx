@@ -2,10 +2,10 @@
 // balances or totals. Expenses paid with that cash are added normally, in whatever currency they were paid.
 import React, { useState } from 'react';
 import { View, Text } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
-import { ArrowDown, Trash2 } from '../ui/icons';
+import { router, useLocalSearchParams } from 'expo-router';
+import { ArrowUpDown, Trash2 } from '../ui/icons';
 import { useTheme, type, space, radius } from '../ui/theme';
-import { Screen, Card, AmountInput, Field, DateField, Chip, Button, Row, T, act, confirm, goBack, IconButton, InfoButton } from '../ui/kit';
+import { Screen, Card, AmountInput, Field, DateField, Chip, Button, Row, T, act, confirm, goBack, IconButton, InfoButton, Segmented, Section } from '../ui/kit';
 import { CurrencyButton, fmtRate } from '../ui/currency';
 import * as R from '../db/repo';
 import { currencySymbol } from '../core/money';
@@ -14,7 +14,7 @@ import { rateInfo } from '../services/rates';
 
 export default function ExchangeNote() {
   const c = useTheme();
-  const p = useLocalSearchParams<{ groupId?: string; id?: string }>();
+  const p = useLocalSearchParams<{ groupId?: string; id?: string; fixed?: string }>();
   const ex = p.id ? R.getExchange(p.id) : undefined;
   const groupId = ex?.group_id ?? p.groupId ?? '';
   const g = R.getGroup(groupId);
@@ -45,11 +45,21 @@ export default function ExchangeNote() {
     <Screen title={ex ? 'Edit exchange note' : 'Currency exchange'} subtitle={`${g.name} · for reference, not in totals`}
       right={ex ? <IconButton icon={<Trash2 size={18} color={c.red} />} label="Delete" onPress={() => confirm('Delete this note?', 'It is only a note, so no balance changes.', 'Delete', () => { if (act(() => (R.deleteExchange(id), true), 'Note deleted')) goBack(); })} /> : undefined}
       footer={<Button title={ex ? 'Save changes' : 'Save note'} onPress={save} disabled={!fromAmt || !toAmt || fromCur === toCur} />}>
+      {!ex && (
+        <Segmented value="exchange" onChange={(v) => { if (v !== 'exchange') router.replace({ pathname: '/expense', params: { groupId, kind: v, ...(p.fixed ? {} : { pick: '1' }) } }); }}
+          options={[{ value: 'expense', label: 'Expense' }, { value: 'refund', label: 'Refund' }, { value: 'exchange', label: 'Exchange' }]} />
+      )}
       <Card>
-        <AmountInput value={fromAmt} onChange={setFromAmt} currency={fromCur} label="Gave" autoFocus={!ex} />
+        <AmountInput value={fromAmt} onChange={setFromAmt} currency={fromCur} label="You gave" autoFocus={!ex} />
         <CurrencyButton value={fromCur} onChange={setFromCur} label="Gave currency" />
-        <View style={{ alignItems: 'center', paddingVertical: space.sm }}><ArrowDown size={22} color={c.primary} /></View>
-        <AmountInput value={toAmt} onChange={setToAmt} currency={toCur} label="Got" />
+      </Card>
+      {/* Swap: turn "gave ₹ got $" into "gave $ got ₹" in one tap. */}
+      <View style={{ alignItems: 'center', marginVertical: -space.md - 6, zIndex: 1 }}>
+        <IconButton icon={<ArrowUpDown size={20} color="#fff" />} tint={c.primary} label="Swap the two currencies"
+          onPress={() => { setFromCur(toCur); setToCur(fromCur); setFromAmt(toAmt); setToAmt(fromAmt); }} />
+      </View>
+      <Card>
+        <AmountInput value={toAmt} onChange={setToAmt} currency={toCur} label="You got" />
         <CurrencyButton value={toCur} onChange={setToCur} label="Got currency" base={fromCur} />
         {fromCur === toCur && <T v="caption" color={c.red} center style={{ marginTop: 8 }}>Choose two different currencies</T>}
         {rate && fromCur !== toCur && (
@@ -64,13 +74,21 @@ export default function ExchangeNote() {
         )}
       </Card>
       <T v="caption" color={c.sub}>Just a note to remember the rate you got. It is not counted in group totals. Add what you spend with this cash as normal expenses.</T>
-      <Field label="Where (optional)" placeholder="e.g. Bangkok airport, SuperRich Ratchadamri" value={location} onChangeText={setLocation} maxLength={80} />
-      <Text style={[type.caption, { color: c.sub, fontWeight: '600' }]}>Who exchanged (optional)</Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {members.map((m) => <Chip key={m.id} label={m.id === self ? 'You' : m.name} selected={person === m.id} onPress={() => setPerson(person === m.id ? null : m.id)} />)}
-      </View>
-      <DateField label="Date" value={date} onChange={(d) => d && setDate(d)} />
-      <Field label="Note (optional)" placeholder="e.g. 2% commission included" value={note} onChangeText={setNote} maxLength={200} />
+      <Section title="Details">
+        <Card>
+          <View style={{ gap: space.md }}>
+            <Field label="Where (optional)" placeholder="e.g. Bangkok airport" value={location} onChangeText={setLocation} maxLength={80} />
+            <DateField label="Date" value={date} onChange={(d) => d && setDate(d)} />
+            <View style={{ gap: 6 }}>
+              <Text style={[type.caption, { color: c.sub, fontWeight: '600' }]}>Who exchanged (optional)</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {members.map((m) => <Chip key={m.id} label={m.id === self ? 'You' : m.name} selected={person === m.id} onPress={() => setPerson(person === m.id ? null : m.id)} />)}
+              </View>
+            </View>
+            <Field label="Note (optional)" placeholder="e.g. 2% commission included" value={note} onChangeText={setNote} maxLength={200} />
+          </View>
+        </Card>
+      </Section>
     </Screen>
   );
 }

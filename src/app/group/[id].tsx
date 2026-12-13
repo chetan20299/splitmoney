@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text, TextInput } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Plus, Handshake, Share2, MoreHorizontal, Pencil, FileText, Archive, ArchiveRestore, Trash2, RotateCcw, Search, SlidersHorizontal, X, Bell, ArrowLeftRight } from '../../ui/icons';
+import { Plus, Handshake, Share2, MoreHorizontal, Pencil, FileText, Archive, ArchiveRestore, Trash2, RotateCcw, Search, SlidersHorizontal, X, Bell, ArrowLeftRight, Eye, EyeOff } from '../../ui/icons';
 import { useTheme, type, space, radius } from '../../ui/theme';
 import { Screen, Hero, Stat, Button, Segmented, Section, Card, Avatar, Row, Empty, IconButton, Sheet, ListRow, Divider, act, confirm, GroupIcon, AvatarStack, Money, showError, Signed, Chip, DateField, T } from '../../ui/kit';
 import { TxnRow, ListCard } from '../../ui/rows';
@@ -16,6 +16,8 @@ import { daysLabel, PERIOD_PER } from '../../core/interest';
 import { fmtDate } from '../../state/settings';
 import { groupReportBlocks, groupMemberReportBlocks } from '../../services/pdf';
 import { openPdf as exportPdf } from '../../ui/pdfSheet';
+import { PinPad } from '../../ui/pin';
+import { useHiddenUnlock } from '../../state/hidden';
 
 type Tab = 'overview' | 'balances' | 'activity' | 'settlements';
 /** Group expense filter. period: '' any | month | last | year | custom (from/to). */
@@ -36,6 +38,8 @@ export default function GroupDetail() {
   const [more, setMore] = useState(false);
   const [limit, setLimit] = useState(60);
   const [busy, setBusy] = useState(false);
+  const { unlocked, set: setUnlocked } = useHiddenUnlock();
+  const hiddenLocked = !unlocked && R.hasHiddenPin();
   const [q, setQ] = useState('');
   const [gf, setGf] = useState<GF>({});
   const [draft, setDraft] = useState<GF>({});
@@ -93,8 +97,13 @@ export default function GroupDetail() {
   const fSettled = sum(fRows.filter((r) => r.status !== 'cancelled' && r.type === 'settlement').map((r) => r.amount));
   const clearFilters = () => { setGf({}); setQ(''); setLimit(60); };
 
+  if (g.hidden && hiddenLocked) return (
+    <Screen title="Hidden group">
+      <PinPad title="Hidden group" sub="Enter your 4-digit PIN to open it" onDone={(pin) => { if (!R.checkHiddenPin(pin)) return false; setUnlocked(true); }} />
+    </Screen>
+  );
   return (
-    <Screen title={g.name} subtitle={`${members.length} members${g.archived ? ' · Archived' : ''}`}
+    <Screen title={g.name} subtitle={`${members.length} members${g.archived ? ' · Archived' : ''}${g.hidden ? ' · Hidden' : ''}`}
       right={<IconButton icon={<MoreHorizontal size={20} color={c.text} />} onPress={() => setMore(true)} label="More options" />}
       footer={!g.archived ? (
         <Row>
@@ -301,13 +310,15 @@ export default function GroupDetail() {
           <Divider />
           <ListRow icon={<FileText size={18} color={c.text} />} title="Member statement (PDF)" sub="One member's own entries, share by category and balance" onPress={() => { setMore(false); setPdfOpt({ who: members[0]?.id ?? '', show: g.currency, only: [] }); }} />
           <Divider />
-          <ListRow icon={<ArrowLeftRight size={18} color={c.text} />} title="Currency exchange note" sub="e.g. ₹50,000 → $600 at the airport. Kept for reference, not in totals" onPress={() => { setMore(false); router.push({ pathname: '/exchange', params: { groupId: id } }); }} />
-          <Divider />
           <ListRow icon={<SlidersHorizontal size={18} color={c.text} />} title="Filter & export" sub="Filter by date, currency, category, payment method or member, then share a PDF" onPress={() => { setMore(false); setTab('activity'); setDraft(gf); setFilterOpen(true); }} />
           <Divider />
           <ListRow icon={g.archived ? <ArchiveRestore size={18} color={c.text} /> : <Archive size={18} color={c.text} />} title={g.archived ? 'Restore group' : 'Archive group'}
             sub={g.archived ? undefined : 'Hide it from your active list. Balances are kept.'}
             onPress={() => { setMore(false); act(() => R.setGroupArchived(id, !g.archived), g.archived ? 'Group restored' : 'Group archived'); }} />
+          <Divider />
+          <ListRow icon={g.hidden ? <Eye size={18} color={c.text} /> : <EyeOff size={18} color={c.text} />} title={g.hidden ? 'Unhide group' : 'Hide group'}
+            sub={g.hidden ? 'Show it again in Active, Home and activity' : 'Show it only in Groups › Hidden (optional PIN). Its expenses stay out of Home, activity and reports'}
+            onPress={() => { setMore(false); act(() => R.setGroupHidden(id, !g.hidden), g.hidden ? 'Group visible again' : 'Group hidden: find it in Groups › Hidden'); }} />
           <Divider />
           <ListRow danger icon={<Trash2 size={18} color={c.red} />} title="Delete group" sub="Removes the group and all its transactions"
             onPress={() => { setMore(false); confirm(`Delete “${g.name}”?`, `This permanently deletes ${stats.count} transaction(s) in this group. Other groups and personal records are not affected. Consider exporting a backup first.`, 'Delete', () => { if (act(() => (R.deleteGroup(id), true), 'Group deleted')) router.replace('/groups'); }); }} />

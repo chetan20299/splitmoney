@@ -2,6 +2,8 @@ import { all, get, put, del, tx, version, nextAuditId, count } from './store';
 import { newId, nowIso, today, isYmd } from '../core/id';
 import { Share, SplitMode, TxnKind, validateShares } from '../core/split';
 import { sum, formatMoney } from '../core/money';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes, randomBytes } from '@noble/hashes/utils.js';
 import { toCurrency } from '../services/rates';
 import { Interest, accrue, interestError, daysBetween } from '../core/interest';
 
@@ -10,18 +12,21 @@ export class UserError extends Error {}
 /* ---------------- types ---------------- */
 export type Person = { id: string; name: string; phone: string | null; notes: string | null; image_uri: string | null; is_self: number; source_id?: string | null; created_at: string; updated_at: string };
 export type Member = { person_id: string; joined_at: string };
-export type Group = { id: string; name: string; description: string | null; category: string; icon: string; color: string; currency: string; archived: number; source_group_id: string | null; created_at: string; updated_at: string; mem: Member[]; interest?: Interest | null };
+export type Group = { id: string; name: string; description: string | null; category: string; icon: string; color: string; currency: string; archived: number; source_group_id: string | null; created_at: string; updated_at: string; mem: Member[]; interest?: Interest | null; round?: boolean | null; hidden?: 1 | null };
 export type ShareRow = Share & { input: number | null };
 /** Entered in another currency: the original amount (and fee) in that currency and the rate used: 1 currency = rate × the record's currency. */
 export type Fx = { currency: string; amount: number; fee?: number; rate: number };
 /** ATM / bank charge included in an expense's amount: split like the expense, or paid only by the payer. */
 export type Fee = { amount: number; mode: 'split' | 'payer' };
 export type Exchange = { id: string; group_id: string; date: string; from_cur: string; from_amt: number; to_cur: string; to_amt: number; person_id: string | null; location: string | null; note: string | null; created_at: string; updated_at: string };
+/** A thing lent or borrowed. direction out: yours is with them; in: theirs is with you. loan_id: kept as security for that money record. */
+export type Thing = { id: string; person_id: string; direction: 'out' | 'in'; name: string; qty: number | null; date: string; due_date: string | null; returned_on: string | null;
+  value: number | null; loan_id: string | null; note: string | null; created_at: string; updated_at: string };
 export type Spend = { id: string; date: string; amount: number; currency: string; category: string | null; method: string | null; note: string | null; fx?: Fx | null; created_at: string; updated_at: string };
 export type Txn = { id: string; group_id: string; kind: TxnKind; description: string; notes: string | null; amount: number; split_mode: SplitMode; category: string | null; payment_method: string | null; date: string; status: 'active' | 'cancelled'; source_id: string | null; created_at: string; updated_at: string; shr: ShareRow[]; fx?: Fx | null; fee?: Fee | null };
 export type Loan = { id: string; person_id: string; direction: 'out' | 'in'; type: LoanType; label: string | null; amount: number; date: string; due_date: string | null; description: string | null; notes: string | null; payment_method: string | null; source_id?: string | null; created_at: string; updated_at: string; interest?: Interest | null; fx?: Fx | null };
 export type LoanType = 'lend' | 'borrow' | 'credit' | 'debit' | 'advance' | 'custom';
-export type LoanPayment = { id: string; loan_id: string; kind: 'repayment' | 'refund' | 'adjustment' | 'interest'; amount: number; date: string; note: string | null; payment_method: string | null; created_at: string; fx?: Fx | null };
+export type LoanPayment = { id: string; loan_id: string; kind: 'repayment' | 'refund' | 'adjustment' | 'interest' | 'writeoff'; amount: number; date: string; note: string | null; payment_method: string | null; created_at: string; fx?: Fx | null };
 export type Attachment = { id: string; owner_type: 'transaction' | 'loan' | 'person'; owner_id: string; uri: string; created_at: string };
 
 // Ids are stored on transactions: never rename or remove one (old records still use them). Add new ones freely.
@@ -123,7 +128,7 @@ export function deletePerson(id: string) {
   const p = getPerson(id);
   if (!p) return;
   if (p.is_self) throw new UserError('You cannot delete your own profile');
-  const used = all<Txn>('transactions').filter((t) => t.shr.some((s) => s.personId === id)).length + all<Loan>('loans').filter((l) => l.person_id === id).length;
+  const used = all<Txn>('transactions').filter((t) => t.shr.some((s) => s.personId === id)).length + all<Loan>('loans').filter((l) => l.person_id === id).length + all<Thing>('things').filter((x) => x.person_id === id).length;
   if (used) throw new UserError(`${p.name} has ${used} transaction record(s). Delete or reassign those first.`);
   tx(() => {
     for (const g of all<Group>('groups')) if (g.mem.some((m) => m.person_id === id)) put('groups', { ...g, mem: g.mem.filter((m) => m.person_id !== id) });
@@ -135,11 +140,19 @@ export function deletePerson(id: string) {
 /* ---------------- groups ---------------- */
 export type GroupSummary = Omit<Group, 'mem'> & { member_names: string | null; members: number; total_spent: number; my_balance: number; unsettled: number; last_activity: string | null };
 
-/** limit -1 = all. */
-export function listGroups(archived = false, limit = -1): GroupSummary[] {
+/** Hidden groups: kept out of every list, total, timeline and reminder; they show only in Groups › Hidden and inside the group. */
+export const hiddenGroupIds = () => new Set(all<Group>('groups').filter((g) => g.hidden).map((g) => g.id));
+export function setGroupHidden(id: string, on: boolean) {
+  const g = getGroup(id);
+  if (!g) return;
+  tx(() => put('groups', { ...g, hidden: on ? 1 : null, updated_at: nowIso() }));
+}
+
+/** limit -1 = all. hidden: the hidden groups (archived or not) instead of the visible ones. */
+export function listGroups(archived = false, limit = -1, hidden = false): GroupSummary[] {
   const self = getSelf()?.id ?? '';
   const { bal } = idx();
-  const out = all<Group>('groups').filter((g) => g.archived === (archived ? 1 : 0)).map((g) => {
+  const out = all<Group>('groups').filter((g) => (hidden ? !!g.hidden : !g.hidden && g.archived === (archived ? 1 : 0))).map((g) => {
     const txns = groupTxns(g.id), b = bal.get(g.id);
     const names = g.mem.map((m) => getPerson(m.person_id)?.name).filter(Boolean);
     let last: string | null = null;
@@ -160,7 +173,7 @@ export const getGroup = (id: string) => get<Group>('groups', id);
 export const groupMembers = (id: string) =>
   (getGroup(id)?.mem ?? []).map((m) => getPerson(m.person_id)).filter((p): p is Person => !!p).sort(byPerson);
 
-export function saveGroup(g: { id?: string; name: string; description?: string | null; category: string; icon: string; color: string; currency: string; memberIds: string[]; interest?: Interest | null }): string {
+export function saveGroup(g: { id?: string; name: string; description?: string | null; category: string; icon: string; color: string; currency: string; memberIds: string[]; interest?: Interest | null; round?: boolean | null }): string {
   const name = g.name.trim();
   if (!name) throw new UserError('Group name is required');
   if (name.length > 60) throw new UserError('Group name is too long');
@@ -172,7 +185,7 @@ export function saveGroup(g: { id?: string; name: string; description?: string |
   return tx(() => {
     const ex = g.id ? getGroup(g.id) : undefined;
     const fields = { name, description: nn(g.description), category: g.category, icon: g.icon, color: g.color, currency: g.currency, updated_at: t,
-      interest: g.interest === undefined ? ex?.interest ?? null : g.interest };
+      interest: g.interest === undefined ? ex?.interest ?? null : g.interest, round: g.round === undefined ? ex?.round ?? null : g.round };
     if (ex) {
       put('groups', { ...ex, ...fields });
       const current = new Set(ex.mem.map((m) => m.person_id));
@@ -181,7 +194,7 @@ export function saveGroup(g: { id?: string; name: string; description?: string |
       return ex.id;
     }
     const id = g.id ?? newId();
-    put('groups', { id, ...fields, archived: 0, source_group_id: null, created_at: t, mem: [] });
+    put('groups', { id, ...fields, archived: 0, source_group_id: null, created_at: t, mem: [], hidden: null });
     for (const pid of g.memberIds) addMember(id, pid);
     return id;
   });
@@ -383,7 +396,8 @@ export const addAttachment = (ownerType: Attachment['owner_type'], ownerId: stri
 export const deleteAttachment = (id: string) => del('attachments', id);
 
 /* ---------------- loans (personal ledger) ---------------- */
-export type LoanSummary = Loan & { person_name: string; repaid: number; outstanding: number; overdue: number; interest_due: number; days: number };
+/** written_off: part marked non-returnable (closes the record, but was never paid back). */
+export type LoanSummary = Loan & { person_name: string; repaid: number; outstanding: number; overdue: number; interest_due: number; days: number; written_off: number };
 export const DIRECTION: Record<LoanType, 'out' | 'in'> = { lend: 'out', advance: 'out', debit: 'out', borrow: 'in', credit: 'in', custom: 'out' };
 
 function summarize(l: Loan, day = today()): LoanSummary | undefined {
@@ -391,10 +405,12 @@ function summarize(l: Loan, day = today()): LoanSummary | undefined {
   if (!p) return undefined;
   const i = idx(), repaid = i.repaid.get(l.id) ?? 0, pays = (i.payments.get(l.id) ?? []).filter((x) => x.kind !== 'interest');
   const events = [{ date: l.date, delta: l.amount }, ...pays.map((x) => ({ date: x.date, delta: -x.amount }))];
-  const interest_due = l.interest ? Math.max(0, accrue(events, l.interest, day) - (i.interestPaid.get(l.id) ?? 0)) : 0;
+  const written_off = sum(pays.filter((x) => x.kind === 'writeoff').map((x) => x.amount));
+  // Marked non-returnable: interest is let go too.
+  const interest_due = l.interest && !(written_off && repaid >= l.amount) ? Math.max(0, accrue(events, l.interest, day) - (i.interestPaid.get(l.id) ?? 0)) : 0;
   // Days open: until today while money is still due, else until the last repayment.
   const end = repaid < l.amount ? day : pays.reduce((d, x) => (x.date > d ? x.date : d), l.date);
-  return { ...l, person_name: p.name, repaid, outstanding: l.amount - repaid, overdue: l.due_date && l.due_date < day && l.amount > repaid ? 1 : 0, interest_due, days: Math.max(0, daysBetween(l.date, end)) };
+  return { ...l, person_name: p.name, repaid, outstanding: l.amount - repaid, overdue: l.due_date && l.due_date < day && l.amount > repaid ? 1 : 0, interest_due, days: Math.max(0, daysBetween(l.date, end)), written_off };
 }
 
 export function listLoans(f: { personId?: string; direction?: 'out' | 'in' } = {}): LoanSummary[] {
@@ -445,6 +461,7 @@ export function deleteLoan(id: string) {
     audit('loan', id, 'delete', { ...l, payments });
     del('loans', id);
     for (const p of payments) del('loan_payments', p.id);
+    for (const x of thingsOfLoan(id)) put('things', { ...x, loan_id: null, updated_at: nowIso() }); // the thing itself is still lent
   });
 }
 
@@ -468,6 +485,14 @@ export function addLoanPayment(p: { id?: string; loanId: string; kind?: LoanPaym
   });
 }
 
+/** Mark what is still due as non-returnable: you will not get it back (gave) / the lender let it go (borrowed). Undo by deleting the entry. */
+export function markNonReturnable(loanId: string, date = today(), note?: string | null): string {
+  const l = getLoan(loanId);
+  if (!l) throw new UserError('Record not found');
+  if (l.outstanding <= 0) throw new UserError('Nothing is left to mark');
+  return addLoanPayment({ loanId, kind: 'writeoff', amount: l.outstanding, date: date < l.date ? l.date : date, note: note ?? null });
+}
+
 export function deleteLoanPayment(id: string) {
   const r = get<LoanPayment>('loan_payments', id);
   if (!r) return;
@@ -483,8 +508,10 @@ export function personalTotals(personId?: string) {
   return {
     lent: sum(out.map((l) => l.amount)),
     borrowed: sum(inn.map((l) => l.amount)),
-    received: sum(out.map((l) => l.repaid)),
-    paid: sum(inn.map((l) => l.repaid)),
+    received: sum(out.map((l) => l.repaid - l.written_off)),
+    paid: sum(inn.map((l) => l.repaid - l.written_off)),
+    writtenOffOut: sum(out.map((l) => l.written_off)), // you gave it, it will not come back
+    writtenOffIn: sum(inn.map((l) => l.written_off)), // you borrowed it, the lender let it go
     receivable: sum(out.map((l) => l.outstanding)),
     payable: sum(inn.map((l) => l.outstanding)),
     overdue: sum(ls.filter((l) => l.overdue).map((l) => l.outstanding)),
@@ -497,7 +524,7 @@ export function personalTotals(personId?: string) {
 /* ---------------- people summaries ---------------- */
 export function personGroupBalances(personId: string) {
   const { bal } = idx();
-  return all<Group>('groups').filter((g) => g.mem.some((m) => m.person_id === personId))
+  return all<Group>('groups').filter((g) => !g.hidden && g.mem.some((m) => m.person_id === personId))
     .map((g) => ({ group_id: g.id, name: g.name, color: g.color, icon: g.icon, currency: g.currency, balance: bal.get(g.id)?.get(personId) ?? 0 }))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
@@ -505,10 +532,10 @@ export function personGroupBalances(personId: string) {
 export function listPeopleWithBalances(q = '', limit = -1) {
   const { bal, repaid } = idx();
   const needle = lc(q.trim());
-  const groups = all<Group>('groups'), loans = all<Loan>('loans');
+  const groups = all<Group>('groups').filter((g) => !g.hidden), loans = all<Loan>('loans');
   const out = listPeople().filter((p) => lc(p.name).includes(needle)).map((p) => ({
     ...p,
-    group_balance: sum([...bal.values()].map((b) => b.get(p.id) ?? 0)),
+    group_balance: sum(groups.map((g) => bal.get(g.id)?.get(p.id) ?? 0)),
     loan_balance: sum(loans.filter((l) => l.person_id === p.id).map((l) => (l.direction === 'out' ? 1 : -1) * (l.amount - (repaid.get(l.id) ?? 0)))),
     groups: groups.filter((g) => g.mem.some((m) => m.person_id === p.id)).length,
   }));
@@ -526,7 +553,8 @@ export function dashboard(home = getSetting('currency') ?? 'INR') {
   const groupPayable = 0 - sum(groups.filter((g) => g.my_balance < 0).map((g) => inHome(g.my_balance, g.currency))); // 0 - x: never -0
   const personal = personalTotals();
   const cur = new Map(all<Group>('groups').map((g) => [g.id, g.currency]));
-  const totalExpenses = sum(all<Txn>('transactions').filter((t) => t.status === 'active').map((t) => inHome(spentOf(t), cur.get(t.group_id) ?? home)));
+  const hid = hiddenGroupIds();
+  const totalExpenses = sum(all<Txn>('transactions').filter((t) => t.status === 'active' && !hid.has(t.group_id)).map((t) => inHome(spentOf(t), cur.get(t.group_id) ?? home)));
   const people = count('people') - (self ? 1 : 0);
   return {
     self, groups, personal, totalExpenses, people,
@@ -594,7 +622,7 @@ function historyRows() {
     if (!l || !p) continue;
     const out = l.direction === 'out';
     rows.push({
-      src: 'payment', id: lp.id, type: lp.kind, description: (lp.kind === 'interest' ? (out ? 'Interest from ' : 'Interest to ') : out ? 'Repayment from ' : 'Repayment to ') + p.name, amount: lp.amount, date: lp.date, created_at: lp.created_at,
+      src: 'payment', id: lp.id, type: lp.kind, description: (lp.kind === 'interest' ? (out ? 'Interest from ' : 'Interest to ') : lp.kind === 'writeoff' ? (out ? 'Non-returnable · ' : 'Let go by ') : out ? 'Repayment from ' : 'Repayment to ') + p.name, amount: lp.amount, date: lp.date, created_at: lp.created_at,
       status: 'settled', ctx: p.name, group_id: null, person_id: l.person_id, color: null, my_net: out ? -lp.amount : lp.amount, direction: l.direction, currency: null,
       category: null, method: lp.payment_method,
     });
@@ -612,8 +640,10 @@ export function listHistory(f: HistoryFilter = {}, limit = 50, offset = 0): Hist
   const cats = f.categories?.length ? new Set(f.categories) : null;
   const methods = f.methods?.length ? new Set(f.methods) : null;
   const curs = f.currencies?.length ? new Set(f.currencies) : null;
+  const hid = hiddenGroupIds();
   const ok = (r: HistoryRow) => {
     if (r.src === 'txn' ? f.source === 'personal' || f.direction : f.source === 'group' || f.groupId) return false;
+    if (r.group_id && hid.has(r.group_id) && f.groupId !== r.group_id) return false; // hidden groups: only inside the group
     if (f.groupId && r.group_id !== f.groupId) return false;
     if (f.personId && (r.src === 'txn' ? !getTxn(r.id)?.shr.some((s) => s.personId === f.personId) : r.person_id !== f.personId)) return false;
     if (f.from && r.date < f.from) return false;
@@ -677,7 +707,7 @@ export function dueReminders(day = today()): Due[] {
   for (const r of all<{ key: string; value: string }>('settings')) {
     if (!r.key.startsWith('due:') || !r.value || r.value > day) continue;
     const [, gid, pid] = r.key.split(':'), g = getGroup(gid), p = getPerson(pid), owes = -(groupBalances(gid)[pid] ?? 0);
-    if (g && p && !g.archived && owes > 0 && !snoozed(r.key))
+    if (g && p && !g.archived && !g.hidden && owes > 0 && !snoozed(r.key))
       out.push({ key: r.key, personId: pid, name: p.name, phone: p.phone, amount: owes, interest: groupInterest(gid, day)[pid] ?? 0, currency: g.currency, date: r.value, groupId: gid, groupName: g.name });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
@@ -758,4 +788,69 @@ export function groupCurrencies(groupId: string): string[] {
   if (!g) return [];
   const s = new Set(groupTxns(groupId).map((t) => t.fx?.currency ?? g.currency));
   return [g.currency, ...[...s].filter((k) => k !== g.currency).sort()];
+}
+
+/* ---------------- things lent or borrowed (no money in any total) ---------------- */
+export type ThingSummary = Thing & { person_name: string; phone: string | null; days: number; overdue: boolean };
+export const getThing = (id: string) => get<Thing>('things', id);
+export const thingsOfLoan = (loanId: string) => all<Thing>('things').filter((x) => x.loan_id === loanId);
+function thingSummary(x: Thing, day = today()): ThingSummary | null {
+  const p = getPerson(x.person_id);
+  if (!p) return null;
+  return { ...x, person_name: p.name, phone: p.phone, days: Math.max(0, daysBetween(x.date, x.returned_on ?? day)), overdue: !x.returned_on && !!x.due_date && x.due_date < day };
+}
+/** Open ones first (overdue, then soonest due), returned ones last (latest first). */
+export function listThings(f: { personId?: string; loanId?: string } = {}): ThingSummary[] {
+  const day = today();
+  return all<Thing>('things').filter((x) => (!f.personId || x.person_id === f.personId) && (!f.loanId || x.loan_id === f.loanId))
+    .map((x) => thingSummary(x, day)).filter((x): x is ThingSummary => !!x)
+    .sort((a, b) => (+!!a.returned_on - +!!b.returned_on) || (a.returned_on ? (b.returned_on ?? '').localeCompare(a.returned_on) : (+b.overdue - +a.overdue) || (a.due_date ?? '9999').localeCompare(b.due_date ?? '9999') || b.date.localeCompare(a.date)));
+}
+export function saveThing(x: { id?: string; personId: string; direction: 'out' | 'in'; name: string; qty?: number | null; date: string; dueDate?: string | null; returnedOn?: string | null; value?: number | null; loanId?: string | null; note?: string | null }): string {
+  const name = x.name.trim().replace(/\s+/g, ' ');
+  if (!name) throw new UserError('What is the thing? Give it a name');
+  if (name.length > 60) throw new UserError('Name is too long');
+  if (!getPerson(x.personId)) throw new UserError('Choose who it is with');
+  if (x.qty != null && (!Number.isInteger(x.qty) || x.qty < 1 || x.qty > 9999)) throw new UserError('Quantity must be 1 to 9999');
+  if (!isYmd(x.date)) throw new UserError('Invalid date');
+  if (x.dueDate && (!isYmd(x.dueDate) || x.dueDate < x.date)) throw new UserError('Return-by date must be on or after the date given');
+  if (x.returnedOn && (!isYmd(x.returnedOn) || x.returnedOn < x.date)) throw new UserError('Returned date must be on or after the date given');
+  if (x.value != null && (!Number.isInteger(x.value) || x.value < 0 || x.value > 1e13)) throw new UserError('Check the value');
+  if (x.loanId && !getLoan(x.loanId)) throw new UserError('Money record not found');
+  const note = nn(x.note);
+  if ((note?.length ?? 0) > 500) throw new UserError('Note is too long');
+  const id = x.id ?? newId(), ex = getThing(id), t = nowIso();
+  tx(() => put('things', { id, person_id: x.personId, direction: x.direction, name, qty: x.qty && x.qty > 1 ? x.qty : null, date: x.date, due_date: x.dueDate || null,
+    returned_on: x.returnedOn || null, value: x.value || null, loan_id: x.loanId ?? null, note, created_at: ex?.created_at ?? t, updated_at: t }));
+  return id;
+}
+export function markThingReturned(id: string, on: string | null = today()) {
+  const x = getThing(id);
+  if (!x) return;
+  if (on && on < x.date) throw new UserError('Returned date must be on or after the date given');
+  tx(() => put('things', { ...x, returned_on: on, updated_at: nowIso() }));
+}
+export function deleteThing(id: string) {
+  const x = getThing(id);
+  if (!x) return;
+  tx(() => { audit('thing', id, 'delete', x); del('things', id); });
+}
+export function thingTotals() {
+  const xs = listThings().filter((x) => !x.returned_on);
+  return { lent: xs.filter((x) => x.direction === 'out').length, held: xs.filter((x) => x.direction === 'in').length, overdue: xs.filter((x) => x.overdue).length,
+    returned: count('things') - xs.length };
+}
+
+/* ---------------- PIN for Groups › Hidden (off by default; never exported in backups) ---------------- */
+const pinHash = (salt: string, pin: string) => bytesToHex(sha256(utf8ToBytes(salt + ':' + pin)));
+export const hasHiddenPin = () => !!getSetting('hiddenPin');
+export function setHiddenPin(pin: string | null) {
+  if (pin != null && !/^\d{4}$/.test(pin)) throw new UserError('The PIN must be 4 digits');
+  if (pin == null) return setSetting('hiddenPin', '');
+  const salt = bytesToHex(randomBytes(16));
+  setSetting('hiddenPin', salt + ':' + pinHash(salt, pin));
+}
+export function checkHiddenPin(pin: string) {
+  const [salt, h] = (getSetting('hiddenPin') ?? '').split(':');
+  return !!salt && pinHash(salt, pin) === h;
 }
